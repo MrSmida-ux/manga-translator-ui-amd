@@ -35,6 +35,12 @@ def _get_hayai_ocr_class():
     return ModelHayaiOCR
 
 
+def _get_hayai_ocr_v27_class():
+    """延迟导入 Hayai OCR v2.7 Supernova（本地接入，一键更新会丢，需重新加）"""
+    from .model_hayai_v27 import ModelHayaiOCR27
+    return ModelHayaiOCR27
+
+
 def _get_openai_ocr_class():
     """延迟导入 ModelOpenAIOCR，只有在真正使用 openai_ocr 时才导入"""
     from .model_api_ocr import ModelOpenAIOCR
@@ -57,6 +63,7 @@ OCRS = {
     Ocr.paddleocr_thai: ModelPaddleOCRThai,
     Ocr.paddleocr_vl: _get_paddleocr_vl_class,  # 延迟导入 PaddleOCR-VL
     Ocr.hayai_ocr_v2: _get_hayai_ocr_class,  # 延迟导入 Hayai OCR
+    Ocr.hayai_ocr_v2_7: _get_hayai_ocr_v27_class,  # Hayai OCR v2.7 Supernova
     Ocr.openai_ocr: _get_openai_ocr_class,
     Ocr.gemini_ocr: _get_gemini_ocr_class,
 }

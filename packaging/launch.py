@@ -2521,7 +2521,13 @@ def check_version_info():
 
 
 def update_code_force(skip_confirm=False, target_branch=None):
-    """强制更新代码（同步到远程分支），同步失败时提示切换镜像源重试
+    """更新代码（合并式，保留本地改动），同步失败时提示切换镜像源重试。
+
+    历史函数名保留（调用方/文档引用），但语义已改：
+    - 不再用 `checkout -f -B` 硬重置：那会丢弃本地未提交改动、把本地 commit 从分支摘掉
+      （这正是本地 Hayai OCR v2.7 接入被一键更新冲掉的原因）。
+    - 改为：确认在本地分支 → fetch → `git merge origin/<branch>`，本地改动和 commit 都保留。
+    - 冲突或本地未提交改动会被覆盖时：回滚到合并前、停下提示手动处理，绝不自动覆盖。
 
     Args:
         skip_confirm: 是否跳过确认提示（用于完整更新流程中）
@@ -2531,37 +2537,61 @@ def update_code_force(skip_confirm=False, target_branch=None):
     branch = target_branch or get_update_branch()
     print()
     print("=" * 40)
-    print(L(f"更新代码 (强制同步到 origin/{branch})", f"Updating code (force sync to origin/{branch})"))
+    print(L(f"更新代码 (合并 origin/{branch}，保留本地改动)", f"Updating code (merge origin/{branch}, keep local changes)"))
     print("=" * 40)
     print()
 
     if not skip_confirm:
-        print(L("[警告] 将强制同步到远程分支,本地修改将被覆盖",
-                "[WARNING] This will force-sync to the remote branch; local changes will be overwritten"))
+        print(L("[提示] 将把远程更新合并到本地，本地未提交改动和 commit 都会保留。",
+                "[INFO] Remote updates will be merged locally; uncommitted changes and local commits are kept."))
+        print(L("       若远程改了同一文件导致冲突，会停下并提示手动处理，不会覆盖本地文件。",
+                "       If a conflict occurs, it stops and asks you to resolve manually; local files are never overwritten."))
         confirm = input(L("是否继续更新? (y/n): ", "Continue? (y/n): ")).strip().lower()
         if confirm not in ['y', 'yes']:
             print(L("取消更新", "Update cancelled"))
             return False
 
-    print()
+    # 0) 确认在本地分支上（游离状态/按 tag 切换过时要切回）；不带 -f，避免覆盖本地改动
+    cur = subprocess.run([git, 'rev-parse', '--abbrev-ref', 'HEAD'],
+                         capture_output=True, text=True).stdout.strip()
+    if cur != branch:
+        print(L(f"切回 {branch} 分支（保留本地改动）...", f"Switching back to {branch} (keeping local changes)..."))
+        sw = subprocess.run([git, 'checkout', branch], check=False)
+        if sw.returncode != 0:
+            # 本地还没有这个分支（或远程新建），从远程建一个跟踪分支
+            sw = subprocess.run([git, 'checkout', '-b', branch, f'origin/{branch}'], check=False)
+        if sw.returncode != 0:
+            print(L("[错误] 切换分支失败：本地有未提交改动与目标分支冲突，请先手动处理（不会强制 checkout）",
+                    "[ERROR] Failed to switch branch: local uncommitted changes conflict; resolve manually (no forced checkout)"))
+            return False
+
+    # 1) fetch（git_fetch_with_mirror_prompt 自带切换镜像源重试）
     if not git_fetch_with_mirror_prompt():
         return False
 
-    while True:
+    # 2) 合并远程（不再是强制同步）；merge 冲突与镜像无关，不重试镜像
+    print()
+    print(L(f"正在合并 origin/{branch} 到本地...", f"Merging origin/{branch} into local..."))
+    result = subprocess.run([git, 'merge', '--no-edit', f'origin/{branch}'], check=False)
+    if result.returncode != 0:
+        # 两种失败：真正冲突（MERGE_HEAD 存在）or 本地未提交改动会被覆盖（git 拒绝合并）
+        in_merge = subprocess.run([git, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'],
+                                  capture_output=True).returncode == 0
+        if in_merge:
+            subprocess.run([git, 'merge', '--abort'], capture_output=True)  # 回滚，恢复本地文件
+            zh_why, en_why = "检测到文件冲突", "file conflict detected"
+        else:
+            zh_why, en_why = ("本地未提交改动与远程更新冲突，git 拒绝合并",
+                              "git refused: local uncommitted changes would be overwritten")
         print()
-        print(L(f"正在强制同步到 origin/{branch}...", f"Force syncing to origin/{branch}..."))
-        result = subprocess.run([git, 'checkout', '-f', '-B', branch, f'origin/{branch}'], check=False)
-        if result.returncode == 0:
-            print(L("[OK] 代码更新完成", "[OK] Code updated"))
-            break
-        print(L("[错误] 同步失败", "[ERROR] Sync failed"))
-        print(L(f"当前镜像源: {get_mirror_display_name()}", f"Current mirror: {get_mirror_display_name()}"))
-        choice = input(L("是否切换镜像源并重试? (y/n, 默认n): ",
-                         "Switch mirror and retry? (y/n, default n): ")).strip().lower()
-        if choice in ['y', 'yes']:
-            if switch_mirror() and git_fetch_with_mirror_prompt():
-                continue
+        print(L("[错误] 合并失败：" + zh_why, "[ERROR] Merge failed: " + en_why))
+        print(L("       已回到合并前状态，本地改动完整保留，没有被覆盖。",
+                "       Rolled back; local changes are intact and were NOT overwritten."))
+        print(L("       请手动处理：git status 查看 → 解决冲突/暂存改动 → git merge origin/" + branch,
+                "       Resolve manually: git status → fix conflict or stash → git merge origin/" + branch))
         return False
+
+    print(L("[OK] 代码更新完成（已合并远程，本地改动保留）", "[OK] Code updated (remote merged, local changes kept)"))
 
     # 清理平台特定文件
     import platform

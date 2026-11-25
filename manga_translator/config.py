@@ -121,6 +121,7 @@ class Ocr(str, Enum):
     paddleocr_thai = "paddleocr_thai"
     paddleocr_vl = "paddleocr_vl"  # PaddleOCR-VL for Manga (VLM-based OCR)
     hayai_ocr_v2 = "hayai_ocr_v2"  # Hayai OCR v2 crop-level VLM
+    hayai_ocr_v2_7 = "hayai_ocr_v2_7"  # Hayai OCR v2.7 Supernova（本地接入，一键更新会被重置掉，需重新加）
     openai_ocr = "openai_ocr"
     gemini_ocr = "gemini_ocr"
 
