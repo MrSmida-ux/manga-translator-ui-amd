@@ -42,6 +42,7 @@ lastUpdated: true
 - `PaddleOCR Thai`：泰文 OCR。
 - `PaddleOCR-VL`：VLM OCR 引擎。
 - `Hayai OCR v2`：Hayai crop-level 视觉语言 OCR 模型。
+- `Hayai OCR v2.7`：Hayai v2.7 Supernova，整页批量识别（本地接入）。
 - `OpenAI OCR`：需要对应 API 配置。
 - `Gemini OCR`：需要对应 API 配置。
 

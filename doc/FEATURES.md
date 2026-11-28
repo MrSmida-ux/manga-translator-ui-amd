@@ -112,6 +112,7 @@
 | **paddleocr_thai** | 泰文推荐 |
 | **`paddleocr_vl`** | 通用模型，效果最好但最吃配置 |
 | **`hayai_ocr_v2`** | Hayai OCR v2 crop-level 视觉语言 OCR，适合文本框识别 |
+| **`hayai_ocr_v2_7`** | Hayai OCR v2.7 Supernova，整页批量识别，速度与准确率优于 v2（本地接入，需自行下载权重） |
 | **openai_ocr** | 调用 OpenAI 兼容多模态接口做 OCR，通常效果最好，但按框消耗请求次数 |
 | **gemini_ocr** | 调用 Gemini 多模态接口做 OCR，通常效果最好，但按框消耗请求次数 |
 

@@ -42,6 +42,7 @@ The “OCR Model” combo box is on Settings → OCR and selects the primary OCR
 - `PaddleOCR Thai`: Thai OCR.
 - `PaddleOCR-VL`: VLM OCR engine.
 - `Hayai OCR v2`: Hayai crop-level vision-language OCR model.
+- `Hayai OCR v2.7`: Hayai v2.7 Supernova, full-page batched recognition (local integration).
 - `OpenAI OCR`: requires the corresponding API configuration.
 - `Gemini OCR`: requires the corresponding API configuration.
 

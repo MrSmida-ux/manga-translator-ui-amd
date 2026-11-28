@@ -100,6 +100,7 @@ lastUpdated: true
 | `paddleocr_thai` | paddleocr_thai | paddleocr_thai | 同上 |
 | `paddleocr_vl` | paddleocr_vl | paddleocr_vl | 同上 |
 | `hayai_ocr_v2` | hayai_ocr_v2 | hayai_ocr_v2 | 同上 |
+| `hayai_ocr_v2_7` | hayai_ocr_v2_7 | hayai_ocr_v2_7 | 同上 |
 | `openai_ocr` | openai_ocr | openai_ocr | 同上 |
 | `gemini_ocr` | gemini_ocr | gemini_ocr | 同上 |
 | `auto` | Auto | 自动 | `ocr.ocr_vl_language_hint`，设置 OCR |

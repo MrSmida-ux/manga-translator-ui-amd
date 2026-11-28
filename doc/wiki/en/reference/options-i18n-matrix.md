@@ -100,6 +100,7 @@ Theme, UI language, and app-level toggles live in the “General” group of the
 | `paddleocr_thai` | paddleocr_thai | paddleocr_thai | Same as above |
 | `paddleocr_vl` | paddleocr_vl | paddleocr_vl | Same as above |
 | `hayai_ocr_v2` | hayai_ocr_v2 | hayai_ocr_v2 | Same as above |
+| `hayai_ocr_v2_7` | hayai_ocr_v2_7 | hayai_ocr_v2_7 | Same as above |
 | `openai_ocr` | openai_ocr | openai_ocr | Same as above |
 | `gemini_ocr` | gemini_ocr | gemini_ocr | Same as above |
 | `auto` | Auto | 自动 | `ocr.ocr_vl_language_hint`, Settings OCR |
