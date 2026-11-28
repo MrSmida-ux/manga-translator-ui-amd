@@ -5,6 +5,7 @@ Toast notification helpers backed by qfluentwidgets InfoBar.
 import os
 import platform
 import subprocess
+import weakref
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QParallelAnimationGroup, Qt, pyqtSignal
@@ -24,50 +25,73 @@ def _install_infobar_manager_safety_patches():
         return
     InfoBarManager._safety_patches_installed = True
 
+    def _ensure_parent_ani_group(mgr, parent_widget):
+        if hasattr(mgr, "aniGroups"):
+            ani_group = mgr.aniGroups.get(parent_widget)
+            if ani_group is None or sip.isdeleted(ani_group):
+                mgr.aniGroups[parent_widget] = QParallelAnimationGroup(mgr)
+
     orig_add = InfoBarManager.add
 
     def safe_add(self, infoBar):
+        if sip.isdeleted(self):
+            return
         if not infoBar or sip.isdeleted(infoBar):
             return
         p = infoBar.parent()
         if not p or sip.isdeleted(p):
             return
 
-        # 清洗已析构的旧父控件：infoBars 与 aniGroups 必须成对维护，否则
-        # qfluentwidgets 原生 add() 里 self.aniGroups[p].addAnimation() 会 KeyError。
+        # 清洗已析构的旧父控件
         for parent_widget in list(self.infoBars.keys()):
             try:
                 if sip.isdeleted(parent_widget):
                     self.infoBars.pop(parent_widget, None)
-                    self.aniGroups.pop(parent_widget, None)
+                    if hasattr(self, "aniGroups"):
+                        self.aniGroups.pop(parent_widget, None)
             except Exception:
                 pass
+        if hasattr(self, "aniGroups"):
+            for parent_widget in list(self.aniGroups.keys()):
+                try:
+                    if sip.isdeleted(parent_widget):
+                        self.aniGroups.pop(parent_widget, None)
+                except Exception:
+                    pass
 
-        # 关键：p 不在 infoBars 时，必须和原生 add() 一样"同时"建立
-        # self.infoBars[p] 和 self.aniGroups[p]。旧版补丁只建了 infoBars[p]，
-        # 于是原生 add() 看到 p 已存在就跳过 aniGroups 的初始化；等同一个
-        # parent 弹第二个 toast 时（infoBars[p] 非空 → 走 dropAni 分支），
-        # self.aniGroups[p] 不存在直接抛 KeyError，导致整个应用崩溃。
-        if p not in self.infoBars:
-            try:
-                p.destroyed.connect(lambda _, pw=p: self._cleanup_parent(pw))
-            except Exception:
-                pass
-            self.infoBars[p] = []
-            self.aniGroups[p] = QParallelAnimationGroup(self)
-        else:
-            # 已存在则补齐可能缺失的 aniGroups（兼容处于不一致状态的旧实例）
-            if p not in self.aniGroups:
-                self.aniGroups[p] = QParallelAnimationGroup(self)
+        is_new_parent = p not in self.infoBars
+        if not is_new_parent:
             self.infoBars[p] = [
                 b for b in self.infoBars[p] if not sip.isdeleted(b)
             ]
-        return orig_add(self, infoBar)
+            # 防御：若 infoBars 已登记但 aniGroups 缺失，补建动画组避免后续 KeyError
+            _ensure_parent_ani_group(self, p)
+
+        # 新父控件必须留给 orig_add 自己初始化 infoBars[p]、eventFilter 与 aniGroups[p]
+        result = orig_add(self, infoBar)
+
+        if is_new_parent and p in self.infoBars:
+            try:
+                mgr_ref = weakref.ref(self)
+                p_ref = weakref.ref(p)
+                p.destroyed.connect(
+                    lambda _=None, m_ref=mgr_ref, pw_ref=p_ref: (
+                        (mgr := m_ref()) is not None and mgr._cleanup_parent(pw_ref)
+                    )
+                )
+            except Exception:
+                pass
+        return result
 
     def _cleanup_parent(self, parent_widget):
         try:
+            if isinstance(parent_widget, weakref.ReferenceType):
+                parent_widget = parent_widget()
+            if parent_widget is None:
+                return
             self.infoBars.pop(parent_widget, None)
-            self.aniGroups.pop(parent_widget, None)
+            if hasattr(self, "aniGroups"):
+                self.aniGroups.pop(parent_widget, None)
         except Exception:
             pass
 
@@ -77,6 +101,8 @@ def _install_infobar_manager_safety_patches():
     orig_remove = InfoBarManager.remove
 
     def safe_remove(self, infoBar):
+        if sip.isdeleted(self):
+            return
         if not infoBar or sip.isdeleted(infoBar):
             for bars in self.infoBars.values():
                 if infoBar in bars:
@@ -99,9 +125,7 @@ def _install_infobar_manager_safety_patches():
                 self.infoBars[p] = [
                     b for b in self.infoBars[p] if not sip.isdeleted(b)
                 ]
-                # 兼容旧的不一致实例：原生 remove() 会访问 aniGroups[p]
-                if p not in self.aniGroups:
-                    self.aniGroups[p] = QParallelAnimationGroup(self)
+                _ensure_parent_ani_group(self, p)
             return orig_remove(self, infoBar)
         except Exception:
             pass
@@ -111,15 +135,31 @@ def _install_infobar_manager_safety_patches():
     orig_updateDropAni = InfoBarManager._updateDropAni
 
     def safe_updateDropAni(self, parent):
-        if not parent or sip.isdeleted(parent):
+        if (
+            sip.isdeleted(self)
+            or not parent
+            or sip.isdeleted(parent)
+            or parent not in self.infoBars
+        ):
             return
-        if parent in self.infoBars:
-            self.infoBars[parent] = [
-                b for b in self.infoBars[parent] if not sip.isdeleted(b)
-            ]
+        self.infoBars[parent] = [
+            b for b in self.infoBars[parent] if not sip.isdeleted(b)
+        ]
         return orig_updateDropAni(self, parent)
 
     InfoBarManager._updateDropAni = safe_updateDropAni
+
+    orig_make_func = InfoBarManager.make.__func__
+
+    @classmethod
+    def safe_make(cls, position):
+        mgr = orig_make_func(cls, position)
+        if mgr is not None and sip.isdeleted(mgr):
+            mgr = type(mgr)()
+            cls.managers[position] = mgr
+        return mgr
+
+    InfoBarManager.make = safe_make
 
     for mgr in InfoBarManager.managers.values():
         cls = type(mgr)

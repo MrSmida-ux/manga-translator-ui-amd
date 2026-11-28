@@ -15,7 +15,11 @@ from services import get_render_parameter_service
 from .document_state import ExportBase
 from .image_utils import image_like_to_pil, image_like_to_rgb_array
 from .inpaint_state import InpaintArtifact
-from .region_geometry_state import RegionGeometryState, normalize_region_geometry_data
+from .region_geometry_state import (
+    RegionGeometryState,
+    is_quad_like,
+    normalize_region_geometry_data,
+)
 
 if TYPE_CHECKING:
     from .editor_controller import EditorController
@@ -141,6 +145,7 @@ class ExportOutcome:
     success: bool
     error: Optional[str] = None
     generated_artifact: Optional[InpaintArtifact] = None
+    inpainted_persisted: bool = False
 
 
 class EditorControllerExportService:
@@ -217,6 +222,11 @@ class EditorControllerExportService:
                 )
             else:
                 self._export_service.delete_inpainted_image(source_path)
+            document_service = getattr(self.controller, "document_service", None)
+            if document_service is not None and hasattr(
+                document_service, "invalidate_prefetched_document"
+            ):
+                document_service.invalidate_prefetched_document(source_path)
             self.controller.history_service.mark_clean()
             toast_manager = self.controller.get_toast_manager()
             if toast_manager is not None:
@@ -259,6 +269,11 @@ class EditorControllerExportService:
             if future is None:
                 job.release_resources()
                 return self._reject_export("导出队列已经关闭")
+            document_service = getattr(self.controller, "document_service", None)
+            if document_service is not None and hasattr(
+                document_service, "clear_pending_auto_export"
+            ):
+                document_service.clear_pending_auto_export()
             return future
         except Exception as e:
             self.logger.error(f"Error during export request: {e}", exc_info=True)
@@ -421,13 +436,58 @@ class EditorControllerExportService:
             return config.dict()
         return {}
 
+    @staticmethod
+    def _perspective_quad_world(region: dict):
+        """从 region_data 的局部透视四边形计算世界坐标四边形。"""
+        if not isinstance(region, dict):
+            return None
+        quad = None
+        if region.get("has_custom_white_frame") and is_quad_like(
+            region.get("white_frame_quad_local")
+        ):
+            quad = region.get("white_frame_quad_local")
+        elif is_quad_like(region.get("render_box_quad_local")):
+            quad = region.get("render_box_quad_local")
+        elif is_quad_like(region.get("white_frame_quad_local")):
+            quad = region.get("white_frame_quad_local")
+        if not is_quad_like(quad):
+            return None
+        center = region.get("center")
+        if not (isinstance(center, (list, tuple, np.ndarray)) and len(center) >= 2):
+            try:
+                center = RegionGeometryState.from_region_data(region).center
+            except (TypeError, ValueError, IndexError):
+                return None
+        try:
+            cx, cy = float(center[0]), float(center[1])
+            angle = float(region.get("angle") or 0.0)
+            rad = math.radians(angle)
+            cos_a, sin_a = math.cos(rad), math.sin(rad)
+            return [
+                [
+                    cx + float(x) * cos_a - float(y) * sin_a,
+                    cy + float(x) * sin_a + float(y) * cos_a,
+                ]
+                for x, y in quad[:4]
+            ]
+        except (TypeError, ValueError):
+            return None
+
     def _build_enhanced_regions(self, regions: list[dict]) -> list[dict]:
         render_service = get_render_parameter_service()
         enhanced_regions = []
         for index, region in enumerate(regions):
             enhanced_region = region.copy()
 
-            self.apply_white_frame_center(enhanced_region)
+            quad_world = self._perspective_quad_world(enhanced_region)
+            if quad_world is not None:
+                enhanced_region["perspective_quad"] = quad_world
+                enhanced_region["center"] = [
+                    float(np.mean([p[0] for p in quad_world])),
+                    float(np.mean([p[1] for p in quad_world])),
+                ]
+            else:
+                self.apply_white_frame_center(enhanced_region)
             enhanced_region.update(
                 render_service.export_parameters_for_backend(index, enhanced_region)
             )
@@ -448,6 +508,7 @@ class EditorControllerExportService:
                 error=str(error),
             )
 
+        inpainted_persisted = bool(getattr(result, "inpainted_persisted", False))
         if result.error is not None:
             return ExportOutcome(
                 automatic=job.automatic,
@@ -455,6 +516,7 @@ class EditorControllerExportService:
                 output_path=job.output_path,
                 success=False,
                 error=result.error,
+                inpainted_persisted=inpainted_persisted,
             )
         generated_artifact = None
         if result.generated_inpainted_image is not None:
@@ -469,4 +531,5 @@ class EditorControllerExportService:
             output_path=job.output_path,
             success=True,
             generated_artifact=generated_artifact,
+            inpainted_persisted=inpainted_persisted,
         )

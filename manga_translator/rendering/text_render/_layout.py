@@ -16,7 +16,13 @@ import numpy as np
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFontMetricsF, QPainterPath, QTransform
 
-from ..rich_text import RenderSpan, RichTextDocument, TextStyle, normalize_rich_linebreaks
+from ..rich_text import (
+    RenderSpan,
+    RichTextDocument,
+    TextStyle,
+    normalize_rich_linebreaks,
+    ruby_text_style_for,
+)
 from ._compose import (
     _bitmap_ink_rect,
     _paste_bitmap,
@@ -66,6 +72,19 @@ from ._vertical_types import (
 )
 
 _HORIZONTAL_SYMBOL_HALFWIDTH_MAP = str.maketrans({"！": "!", "？": "?"})
+# Script detection for horizontal line spacing: CJK, mixed CJK+Latin, and
+# non-alphabetic punctuation/numeric text keep tight per-line ink bounds,
+# while multi-line pure Latin/alphabetic blocks unify standard line spacing
+# bounds across the block so commas, descenders, and x-height lines stay
+# evenly spaced without shrinking all-caps bubbles.
+_CJK_CHAR_RE = re.compile(
+    r"[\u1100-\u11FF\u3005-\u3007\u3040-\u30FF\u3100-\u318F\u31A0-\u31BF"
+    r"\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF"
+    r"\uFF61-\uFF9F\U00020000-\U000323AF]"
+)
+_LATIN_ALPHABETIC_RE = re.compile(
+    r"[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u1E00-\u1EFF]"
+)
 # Keep join controls in horizontal strings for QTextLayout shaping. In the
 # per-character vertical path they have neither ink nor a character slot.
 _ZERO_WIDTH_JOIN_CONTROLS = frozenset(("\u200c", "\u200d"))
@@ -218,6 +237,7 @@ def _rich_vertical_layout_geometry(
     layouts: list[VerticalColumnPlan],
     font_size: int,
     line_spacing: float,
+    blur_pad: int = 0,
 ) -> dict:
     spacing_x = calc_vertical_line_spacing_px(font_size, line_spacing)
     body_width = sum(column.thickness for column in layouts)
@@ -249,6 +269,9 @@ def _rich_vertical_layout_geometry(
         ),
         default=float(layout_width),
     )
+    if blur_pad:
+        paint_left -= blur_pad
+        paint_right += blur_pad
     left_extra = math.ceil(max(0.0, -paint_left))
     right_extra = max(
         layouts[0].annotation_cross_extent if layouts else 0,
@@ -268,6 +291,9 @@ def _rich_vertical_layout_geometry(
         ),
         default=0,
     )
+    if blur_pad:
+        top_extra += blur_pad
+        bottom_extra += blur_pad
     return {
         "spacing_x": int(spacing_x),
         "body_width": int(body_width),
@@ -655,7 +681,7 @@ def _build_horizontal_ruby_plan(
     ruby_text = "".join(item.text for item in (span.ruby or []))
     if not ruby_text:
         return None
-    ruby_style = span.style.copy()
+    ruby_style = ruby_text_style_for(span)
     ruby_style.emphasis = False
     # 注音不继承正文装饰（装饰只作用于正文行）
     ruby_style.underline = False
@@ -806,6 +832,41 @@ def _paragraph_line_spacing_values(paragraph) -> tuple[float | None, float | Non
         None,
     )
     return line_value, next_value
+
+
+def _document_uses_uniform_latin_spacing(document: RichTextDocument) -> bool:
+    has_latin = False
+    for paragraph in document.paragraphs:
+        for span in paragraph.spans:
+            text = span.text or ""
+            if not text:
+                continue
+            if _CJK_CHAR_RE.search(text):
+                return False
+            if not has_latin and _LATIN_ALPHABETIC_RE.search(text):
+                has_latin = True
+    return has_latin
+
+
+def _is_standard_horizontal_spacing_line(
+    layout: HorizontalLinePlan, base_font_size: int
+) -> bool:
+    if not any(run.has_ink for run in layout.runs):
+        return False
+    for run in layout.runs:
+        if not run.has_ink:
+            continue
+        style = run.span.style
+        if (
+            run.font_size != base_font_size
+            or run.ruby is not None
+            or style.emphasis
+            or style.transform.rotation != 0
+            or style.transform.offset_y != 0
+            or style.transform.scale_y != 1.0
+        ):
+            return False
+    return True
 
 
 def _finalize_rich_horizontal_line(
@@ -1033,11 +1094,40 @@ def _build_rich_horizontal_layout(
                 runs, base_font_size, letter_spacing, line_kerning, next_kerning
             )
         )
+    if len(layouts) >= 2 and _document_uses_uniform_latin_spacing(document):
+        standard_indices = [
+            idx
+            for idx, layout in enumerate(layouts)
+            if _is_standard_horizontal_spacing_line(layout, base_font_size)
+        ]
+        if len(standard_indices) >= 2:
+            uniform_top = min(
+                (layouts[idx].spacing_bounds or layouts[idx].body_bounds).top
+                for idx in standard_indices
+            )
+            uniform_bottom = max(
+                (layouts[idx].spacing_bounds or layouts[idx].body_bounds).bottom
+                for idx in standard_indices
+            )
+            for idx in standard_indices:
+                current_bounds = layouts[idx].spacing_bounds or layouts[idx].body_bounds
+                layouts[idx] = replace(
+                    layouts[idx],
+                    spacing_bounds=Bounds(
+                        current_bounds.left,
+                        uniform_top,
+                        current_bounds.right,
+                        uniform_bottom,
+                    ),
+                )
     return layouts
 
 
 def _rich_horizontal_layout_geometry(
-    layouts: list[HorizontalLinePlan], font_size: int, line_spacing: float
+    layouts: list[HorizontalLinePlan],
+    font_size: int,
+    line_spacing: float,
+    blur_pad: int = 0,
 ) -> dict:
     """Place real line ink boxes and return their normalized render frame."""
     gap = calc_horizontal_line_spacing_px(font_size, line_spacing)
@@ -1110,6 +1200,11 @@ def _rich_horizontal_layout_geometry(
     frame_right = math.ceil(body_width + right_extra)
     frame_top = math.floor(paint_top)
     frame_bottom = math.ceil(paint_bottom)
+    if blur_pad:
+        frame_left -= blur_pad
+        frame_right += blur_pad
+        frame_top -= blur_pad
+        frame_bottom += blur_pad
     body_left = -frame_left
     normalized_baselines = [baseline - frame_top for baseline in baselines]
     return {
@@ -1558,11 +1653,15 @@ def _build_rich_vertical_layout(
                     nominal_glyph_extent=ruby_size,
                 )
                 if glyphs:
+                    ruby_style = ruby_text_style_for(span)
+                    ruby_stroke_ratio = _style_stroke_ratio(
+                        ruby_style, ruby_size, global_stroke_ratio, bg
+                    )
                     ruby_plans.append(
                         RubyPlan(
                             source=span,
                             font_size=group_font_size,
-                            stroke_ratio=0.0,
+                            stroke_ratio=ruby_stroke_ratio,
                             glyphs=glyphs,
                             paint_start=min(
                                 glyph.main_center - ruby_size * glyph.main_scale / 2.0

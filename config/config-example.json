@@ -10,7 +10,7 @@
     "auto_check_updates": true,
     "use_system_proxy": true,
     "current_preset": "默认",
-    "editor_ocr": "mocr",
+    "editor_ocr": "paddleocr_korean",
     "editor_translator": "openai",
     "editor_snap_enabled": false,
     "editor_rich_text_popup_enabled": true,
@@ -46,7 +46,7 @@
   "ocr": {
     "ocr": "hayai_ocr_v2_7",
     "use_hybrid_ocr": false,
-    "secondary_ocr": "mocr",
+    "secondary_ocr": "paddleocr_korean",
     "min_text_length": 0,
     "ignore_bubble": 0.0,
     "use_model_bubble_filter": false,
@@ -84,7 +84,8 @@
     "inpainting_precision": "fp32",
     "force_use_torch_inpainting": false,
     "solid_fill_pure_bubbles": true,
-    "per_block_inpainting": false
+    "per_block_inpainting": false,
+    "blur_radius": 0
   },
   "render": {
     "renderer": "default",
@@ -149,7 +150,7 @@
     "translate_json_only": false,
     "template": false,
     "save_quality": 100,
-    "batch_size": 7,
+    "batch_size": 3,
     "batch_concurrent": true,
     "generate_and_export": false,
     "colorize_only": false,
