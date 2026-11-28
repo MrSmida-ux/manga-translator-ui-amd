@@ -14,6 +14,17 @@ warnings.filterwarnings('ignore', message='.*pynvml package is deprecated.*', ca
 warnings.filterwarnings('ignore', category=DeprecationWarning, module='ctranslate2')
 warnings.filterwarnings('ignore', module='xformers')
 
+# 启动期环境引导（本地补丁，逻辑见 project_env_bootstrap.py）：
+#   1) 项目根目录的 .env 压过系统环境变量（系统里那套 Python 是给别的项目用的）；
+#   2) 本项目专用的 Miniconda3\envs\manga-env 优先于系统 PATH 里的其他 Python。
+# 注意：本文件会被作者的一键更新整体覆盖，别把逻辑直接写在这里，只保留这一处调用。
+try:
+    from project_env_bootstrap import bootstrap_project_environment
+
+    bootstrap_project_environment()
+except Exception:
+    pass
+
 # 在 PyTorch 初始化前设置显存优化，允许使用共享显存
 # expandable_segments 可以减少显存碎片，避免 OOM 错误
 os.environ.setdefault('PYTORCH_ALLOC_CONF', 'expandable_segments:True')
