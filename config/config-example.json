@@ -44,7 +44,7 @@
     "convert_to_simplified": false
   },
   "ocr": {
-    "ocr": "hayai_ocr_v2_7",
+    "ocr": "hayai_ocr",
     "use_hybrid_ocr": false,
     "secondary_ocr": "paddleocr_korean",
     "min_text_length": 0,
