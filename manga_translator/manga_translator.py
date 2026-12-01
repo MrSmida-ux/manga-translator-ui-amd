@@ -3306,10 +3306,10 @@ class MangaTranslator:
                     if remaining_mask is ctx.mask:
                         remaining_mask = ctx.mask.copy()
 
-                    block_model_time = 0.0
+                    block_dispatch_time = 0.0
 
                     async def _inpaint_block(crop, msk):
-                        nonlocal block_model_time
+                        nonlocal block_dispatch_time
                         self._check_cancelled()
                         t0 = time.perf_counter()
                         try:
@@ -3317,20 +3317,15 @@ class MangaTranslator:
                                 config.inpainter.inpainter, crop, msk, config.inpainter,
                                 config.inpainter.inpainting_size, self.device, self.verbose)
                         finally:
-                            block_model_time += time.perf_counter() - t0
-
-                    # 512px 变体把每块的推理画布钉在 512；与用户的修复大小取小，
-                    # 逐块修复不能绕过 inpainting_size
-                    size_limit = int(config.inpainter.inpainting_size or 0)
-                    if config.inpainter.inpainter == Inpainter.lama_large_512px:
-                        size_limit = min(size_limit, 512) if size_limit else 512
+                            block_dispatch_time += time.perf_counter() - t0
 
                     result, block_count = await inpaint_regions_per_block(
                         filled_img, remaining_mask, _inpaint_block, text_regions,
-                        size_limit)
+                        config.inpainter.inpainting_size)
+                    # dispatch 含按需下载/加载模型，首次调用会明显偏大，故不称 model time
                     logger.info(
                         f"[Inpainting] Per-block inpainting completed: {block_count} blocks, "
-                        f"model time {block_model_time:.2f}s")
+                        f"dispatch total {block_dispatch_time:.2f}s (incl. first model load)")
                     return result
 
                 img_for_inpaint, mask_for_inpaint = filled_img, remaining_mask
