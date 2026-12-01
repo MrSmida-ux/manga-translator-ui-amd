@@ -2520,6 +2520,92 @@ def check_version_info():
     return current_version, remote_version
 
 
+INTEGRATION_BRANCH = 'local/integrated'
+INTEGRATION_PUSH_REMOTE = 'fork-ssh'
+INTEGRATION_PUSH_BRANCH = 'main'
+
+
+def _git_text(args, timeout=120):
+    """跑一条 git 命令并返回 CompletedProcess（不抛异常）。"""
+    try:
+        return subprocess.run([git] + args, capture_output=True, text=True, timeout=timeout, check=False)
+    except Exception:
+        return None
+
+
+def _branch_exists(name):
+    if not name:
+        return False
+    r = _git_text(['rev-parse', '--verify', '--quiet', f'refs/heads/{name}'])
+    return bool(r and r.returncode == 0)
+
+
+def _current_branch_name():
+    r = _git_text(['rev-parse', '--abbrev-ref', 'HEAD'])
+    return r.stdout.strip() if r else ''
+
+
+def restore_integration_branch(source_branch):
+    """更新完 main 后，把刚拉到的上游代码叠回本地整合分支。
+
+    一键更新只会更新 main；本地功能（逐块修复口径、纯色兜底、OCR 兼容等）
+    全在 local/integrated 上。不切回去的话，工作区就是纯上游代码，看起来
+    像"本地补丁全没了"。这里把 main 合并进整合分支并尽力同步到自己的 fork。
+
+    任何一步失败都只提示、不回滚整合分支上的既有提交：
+    - 切分支失败 → 留在 main（本地提交仍在整合分支里，没丢）
+    - 合并冲突 → merge --abort，留在整合分支的更新前状态
+    - 推送失败 → 只影响 fork 备份，本地照常可用
+    """
+    cfg = load_maint_config()
+    integ = str(cfg.get('integration_branch') or INTEGRATION_BRANCH).strip()
+    if not _branch_exists(integ):
+        return False  # 没有整合分支（纯上游安装），不做任何事
+
+    if _current_branch_name() == integ:
+        return True
+
+    print()
+    print("=" * 40)
+    print(L(f"叠回本地整合分支 {integ}", f"Re-applying local integration branch {integ}"))
+    print("=" * 40)
+
+    co = _git_text(['checkout', integ], timeout=180)
+    if not co or co.returncode != 0:
+        print(L(f"[警告] 切到 {integ} 失败，已留在 {source_branch}；本地提交仍在 {integ} 分支，没有丢失。",
+                f"[WARNING] Failed to check out {integ}; staying on {source_branch}. Local commits are still on {integ}."))
+        return False
+
+    print(L(f"正在合并 {source_branch} 到 {integ}...", f"Merging {source_branch} into {integ}..."))
+    merged = _git_text(['merge', '--no-edit', source_branch], timeout=300)
+    if not merged or merged.returncode != 0:
+        _git_text(['merge', '--abort'], timeout=120)
+        print(L("[警告] 合并冲突，已回滚到合并前状态，仍停在 " + integ + "（本地提交完整保留）。",
+                "[WARNING] Merge conflict; rolled back to the pre-merge state and stayed on " + integ + "."))
+        print(L("       请手动执行 git merge " + source_branch + " 处理后再启动。",
+                "       Run `git merge " + source_branch + "` manually, resolve, then start again."))
+        return False
+
+    print(L(f"[OK] 已叠回 {integ}（上游更新 + 本地功能）", f"[OK] Re-applied on {integ} (upstream update + local features)"))
+
+    # 尽力同步到自己的 fork：失败只提示，不影响本地使用
+    remote = str(cfg.get('integration_remote') or INTEGRATION_PUSH_REMOTE).strip()
+    url = _git_text(['remote', 'get-url', remote]) if remote else None
+    if not url or url.returncode != 0:
+        print(L(f"[提示] 未找到远端 {remote}，跳过 fork 同步（本地已更新）。",
+                f"[INFO] Remote {remote} not found; skipping fork sync (local is updated)."))
+        return True
+    target = str(cfg.get('integration_push_branch') or INTEGRATION_PUSH_BRANCH).strip()
+    print(L(f"正在同步到 {remote}/{target}...", f"Syncing to {remote}/{target}..."))
+    pushed = _git_text(['push', remote, f'HEAD:{target}'], timeout=300)
+    if pushed and pushed.returncode == 0:
+        print(L(f"[OK] 已同步到 {remote}/{target}", f"[OK] Synced to {remote}/{target}"))
+    else:
+        print(L(f"[提示] 推送到 {remote} 失败（本地已更新，不影响使用）；稍后可手动 git push {remote} HEAD:{target}",
+                f"[INFO] Push to {remote} failed (local is updated); run `git push {remote} HEAD:{target}` later."))
+    return True
+
+
 def update_code_force(skip_confirm=False, target_branch=None):
     """更新代码（合并式，保留本地改动），同步失败时提示切换镜像源重试。
 
@@ -2598,11 +2684,11 @@ def update_code_force(skip_confirm=False, target_branch=None):
     import shutil
 
     if platform.system() == 'Windows':
-        # Windows 环境清理 macOS 文件
+        # Windows 环境清理 macOS 文件。test/ 不删：这是本地维护用的测试集，
+        # 删掉后工作区会出现一堆"已删除"文件，下次合并又得手工处理。
         files_to_remove = [
             'Unix-Install-or-Update.sh',
             'Unix-Start.sh',
-            'test',
             '.editorconfig',
             '.gitattributes',
             '.gitignore',
@@ -2627,6 +2713,10 @@ def update_code_force(skip_confirm=False, target_branch=None):
                     path.unlink()
             except Exception:
                 pass  # 忽略删除失败
+
+    # 本地功能都在整合分支上，更新完 main 必须叠回去；否则工作区就是纯上游代码
+    if target_branch is None:
+        restore_integration_branch(branch)
 
     return True
 
