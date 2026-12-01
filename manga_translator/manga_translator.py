@@ -3319,16 +3319,15 @@ class MangaTranslator:
                         finally:
                             block_model_time += time.perf_counter() - t0
 
-                    # 512px 变体把每块的推理画布也钉在 512
-                    try:
-                        from .inpainting import get_inpainter as _get_inpainter_for_cap
-                        canvas_cap = int(getattr(
-                            _get_inpainter_for_cap(config.inpainter.inpainter), 'canvas_limit', 0) or 0)
-                    except Exception:
-                        canvas_cap = 0
+                    # 512px 变体把每块的推理画布钉在 512；与用户的修复大小取小，
+                    # 逐块修复不能绕过 inpainting_size
+                    size_limit = int(config.inpainter.inpainting_size or 0)
+                    if config.inpainter.inpainter == Inpainter.lama_large_512px:
+                        size_limit = min(size_limit, 512) if size_limit else 512
 
                     result, block_count = await inpaint_regions_per_block(
-                        filled_img, remaining_mask, _inpaint_block, text_regions, canvas_cap)
+                        filled_img, remaining_mask, _inpaint_block, text_regions,
+                        size_limit)
                     logger.info(
                         f"[Inpainting] Per-block inpainting completed: {block_count} blocks, "
                         f"model time {block_model_time:.2f}s")
