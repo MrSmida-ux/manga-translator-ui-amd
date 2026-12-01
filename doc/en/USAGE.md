@@ -114,6 +114,11 @@ You can add input pages in three ways:
    - Drag images or folders directly into the file list
    - Multiple items are supported
 
+4. **Copy and paste**
+   - Select images or folders in Explorer/Finder and press `Ctrl+C`
+   - Focus the pending file list (or the editor file list) and press `Ctrl+V`
+   - Same as drag and drop; multiple files and folders can be pasted at once
+
 **Supported formats**: `.png`, `.jpg`, `.jpeg`, `.jfif`, `.webp`, `.avif`, `.bmp`, `.tiff`, `.tif`, `.heic`, `.heif`
 
 ### Choose a translator
@@ -410,6 +415,8 @@ If you want to adjust the result after translation:
 - `Eraser`
 - Right-click blank canvas space and choose `Add Text Box`, then drag with the left mouse button to draw the new text box.
 - With the selection tool active, drag from blank canvas space with the left mouse button to box-select multiple text boxes.
+- Right-click a text box and choose `Erase Text in Region` to add the original text area to the mask so the inpainter removes it; the translation is kept.
+- Right-click a text box and choose `Mask Whole Region Box` to add the whole bounding rectangle (including bubble outlines) to the mask, useful when repainting the entire block.
 
 Shortcuts:
 
@@ -462,7 +469,9 @@ The right panel is `Property Editor`, where you can edit:
 - `Ctrl+C`: copy selected region
 - `Ctrl+V`: paste region or style
 - `Delete`: delete selected region
-- `Ctrl+Q`: export current image
+- `Ctrl+S`: save project data without rendering
+- `Ctrl+Q`: export current image without writing project data
+- `F2`: save, export the current image, then select the next image
 
 **Mouse wheel shortcuts**
 

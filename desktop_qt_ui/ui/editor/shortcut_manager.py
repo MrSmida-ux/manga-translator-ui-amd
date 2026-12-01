@@ -133,6 +133,12 @@ class EditorShortcutManager(ShortcutManager):
             ("save", QKeySequence.StandardKey.Save, self._handle_save, True),
             ("export", QKeySequence("Ctrl+Q"), self._handle_export, True),
             (
+                "save_export_next",
+                QKeySequence("F2"),
+                self._handle_save_export_next,
+                False,
+            ),
+            (
                 "toggle_rich_text_popup",
                 QKeySequence("Ctrl+Shift+R"),
                 self._handle_toggle_rich_text_popup,
@@ -250,8 +256,11 @@ class EditorShortcutManager(ShortcutManager):
         for name, key, callback, context_aware in shortcuts:
             self.register_shortcut(name, key, callback, context_aware)
 
-        # This one must also close the Qt.Tool popup when that window has focus.
+        # These must also work while the Qt.Tool rich-text popup has focus.
         self.get_shortcut("toggle_rich_text_popup").setContext(
+            Qt.ShortcutContext.ApplicationShortcut
+        )
+        self.get_shortcut("save_export_next").setContext(
             Qt.ShortcutContext.ApplicationShortcut
         )
 
@@ -297,6 +306,9 @@ class EditorShortcutManager(ShortcutManager):
         if self.is_text_widget(focused_widget):
             # 如果焦点在文本控件上，让文本控件处理粘贴
             focused_widget.paste()
+        elif self._paste_file_paths(focused_widget):
+            # 焦点在文件列表（主列表或卡片视图）：粘贴系统剪贴板里的文件/文件夹
+            return
         else:
             # 否则根据是否有选中区域决定粘贴行为
             selected_regions = self.editor_view.model.get_selection()
@@ -326,6 +338,20 @@ class EditorShortcutManager(ShortcutManager):
                     self._paste_paste_overlay_at_cursor()
                 else:
                     self._paste_new_region_at_cursor()
+
+    @staticmethod
+    def _paste_file_paths(focused_widget) -> bool:
+        """焦点在文件列表时，把剪贴板里的文件/文件夹交给列表处理。"""
+        widget = focused_widget
+        while widget is not None:
+            handler = getattr(widget, "paste_paths_from_clipboard", None)
+            if callable(handler):
+                try:
+                    return bool(handler())
+                except Exception:
+                    return False
+            widget = widget.parentWidget()
+        return False
 
     def _paste_paste_overlay_at_cursor(self) -> None:
         """无选中区域且有贴片剪贴板：粘贴贴片到鼠标位置。
@@ -405,6 +431,27 @@ class EditorShortcutManager(ShortcutManager):
         """处理导出快捷键 (Ctrl+Q)"""
         # 与工具栏共用同一入口，确保读取模型前先 flush 富文本正文和 Ruby。
         self.editor_view.export_image()
+
+    def _handle_save_export_next(self, focused_widget=None):
+        """F2：保存当前工程、导出当前图片，然后切换到文件列表的下一张。
+
+        保存失败或导出请求被拒绝时停留在当前图片，避免用户以为已经导出。
+        导出本身是异步任务，``export_image`` 在返回前已经生成不可变快照，
+        因此可以立即切图而不会让后台任务读到下一张的模型数据。
+        """
+        # ApplicationShortcut 会跨浮动富文本窗口生效；编辑页不可见或模态框
+        # 打开时不应在后台保存/导出。
+        if not self.editor_view.isVisible():
+            return
+        if QApplication.activeModalWidget() is not None:
+            return
+        if not self.editor_view.save_editor_state():
+            return
+        if self.editor_view.export_image() is None:
+            return
+        file_list = getattr(self.editor_view, "file_list", None)
+        if file_list is not None:
+            file_list.select_next_image()
 
     def _handle_toggle_rich_text_popup(self):
         """切换富文本浮动编辑器显示状态 (Ctrl+Shift+R)。"""
