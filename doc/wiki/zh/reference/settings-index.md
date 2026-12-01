@@ -33,9 +33,9 @@ lastUpdated: true
 | `General` | General | 通用 | 17 | [通用与应用设置](../desktop/settings/general-and-app.md)、[CLI、批量与输出](../desktop/settings/cli-batch-and-output.md) |
 | `OCR` | OCR | 文字识别 | 17 | [OCR、过滤与文本行合并](../desktop/settings/ocr-filter-and-merge.md) |
 | `Detection` | Detection | 检测 | 13 | [检测](../desktop/settings/detection.md) |
-| `Translation` | Translation | 翻译 | 11 | [翻译设置](../desktop/settings/translation.md) |
+| `Translation` | Translation | 翻译 | 10 | [翻译设置](../desktop/settings/translation.md) |
 | `Inpainting` | Inpainting | 修复 | 10 | [蒙版与图像修复](../desktop/settings/mask-and-inpainting.md) |
-| `Typesetting` | Typesetting | 排版 | 28 | [排版与渲染](../desktop/settings/typesetting-and-rendering.md) |
+| `Typesetting` | Typesetting | 排版 | 32 | [排版与渲染](../desktop/settings/typesetting-and-rendering.md) |
 | `Mode Specific` | Mode Specific | 模式相关 | 12 | [模式专用工作流与模板对齐](../desktop/settings/mode-specific.md)、[超分与上色](../desktop/settings/upscale-and-colorization.md) |
 
 七个页签合计 108 个可见参数行。
@@ -114,7 +114,7 @@ lastUpdated: true
 
 ### 翻译 {#tab-translation}
 
-本页签 11 个参数的说明见[翻译设置](../desktop/settings/translation.md)。
+本页签 10 个参数的说明见[翻译设置](../desktop/settings/translation.md)。
 
 | 存储值 | English 实际值 | 简体中文实际值 | 跳转 |
 | --- | --- | --- | --- |
@@ -125,7 +125,6 @@ lastUpdated: true
 | `translator.no_text_lang_skip` | Don't Skip Target Lang | 不跳过目标语言文本 | [#translator-no-text-lang-skip](../desktop/settings/translation.md#translator-no-text-lang-skip) |
 | `translator.extract_glossary` | Auto Extract Glossary | 自动提取新术语 | [#translator-extract-glossary](../desktop/settings/translation.md#translator-extract-glossary) |
 | `translator.max_requests_per_minute` | Max Requests Per Minute | 每分钟最大请求数 | [#translator-max-requests-per-minute](../desktop/settings/translation.md#translator-max-requests-per-minute) |
-| `translator.remove_trailing_period` | Auto Remove Final Period/Comma | 自动移除末尾句号逗号 | [#translator-remove-trailing-period](../desktop/settings/translation.md#translator-remove-trailing-period) |
 | `cli.context_size` | Context Pages | 上下文页数 | [#cli-context-size](../desktop/settings/translation.md#cli-context-size) |
 | `translator.convert_to_traditional` | Convert to Traditional Chinese | 简体转繁体 | [#translator-chinese-conversion](../desktop/settings/translation.md#translator-chinese-conversion) |
 | `translator.convert_to_simplified` | Convert to Simplified Chinese | 繁体转简体 | [#translator-chinese-conversion](../desktop/settings/translation.md#translator-chinese-conversion) |
@@ -150,7 +149,7 @@ lastUpdated: true
 
 ### 排版 {#tab-typesetting}
 
-本页签 29 个参数的说明见[排版与渲染](../desktop/settings/typesetting-and-rendering.md)。该页参数小节没有独立显式锚点，全部跳转到页面本身。
+本页签 32 个参数的说明主要见[排版与渲染](../desktop/settings/typesetting-and-rendering.md)（其中 `translator.remove_trailing_period` 见[翻译设置](../desktop/settings/translation.md#translator-remove-trailing-period)）。其余参数小节没有独立显式锚点，全部跳转到页面本身。
 
 | 存储值 | English 实际值 | 简体中文实际值 | 跳转 |
 | --- | --- | --- | --- |
@@ -163,6 +162,7 @@ lastUpdated: true
 | `render.semantic_linebreak` | Chinese Semantic Line Break | 中文语义断句 | [页面](../desktop/settings/typesetting-and-rendering.md) |
 | `render.remove_linebreak_punctuation` | Trim Around Line Breaks | 去除换行符周围逗号句号 | [页面](../desktop/settings/typesetting-and-rendering.md) |
 | `render.omit_trailing_period` | Omit Final Period | 省略译文末尾句号 | [页面](../desktop/settings/typesetting-and-rendering.md) |
+| `translator.remove_trailing_period` | Auto Remove Final Period/Comma | 自动移除末尾句号逗号 | [#translator-remove-trailing-period](../desktop/settings/translation.md#translator-remove-trailing-period) |
 | `render.disable_auto_wrap` | AI Line Breaking | AI断句 | [页面](../desktop/settings/typesetting-and-rendering.md) |
 | `render.optimize_line_breaks` | AI Line Break Auto Enlarge | AI断句自动扩大文字 | [页面](../desktop/settings/typesetting-and-rendering.md) |
 | `render.strict_smart_scaling` | Don't Expand Box on Auto Enlarge | AI断句自动扩大文字下不扩大文本框 | [页面](../desktop/settings/typesetting-and-rendering.md) |

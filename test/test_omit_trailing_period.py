@@ -49,6 +49,26 @@ def test_zero_width_characters_after_period_do_not_block_stripping():
     assert strip_trailing_period("你好。\u200b ") == "你好\u200b "
 
 
+def test_ascii_ellipsis_is_preserved():
+    assert strip_trailing_period("Hello...") == "Hello..."
+    assert strip_trailing_period("Hello....") == "Hello...."
+    # 两个点是笔误而非省略号，仍按一个句读处理
+    assert strip_trailing_period("Hello..") == "Hello."
+
+
+def test_trailing_break_markers_do_not_block_stripping():
+    assert strip_trailing_period("你好。[BR]") == "你好[BR]"
+    assert strip_trailing_period("你好。【BR】") == "你好【BR】"
+    assert strip_trailing_period("你好。<br/>") == "你好<br/>"
+    assert strip_trailing_period("你好。 [BR]  ") == "你好 [BR]  "
+
+
+def test_alternating_closer_and_zero_width_tail():
+    """闭合符与零宽字符交替出现时也要能剥到句号。"""
+    assert strip_trailing_period("你好。\u200b”") == "你好\u200b”"
+    assert strip_trailing_period("你好。”\u200b") == "你好”\u200b"
+
+
 def test_rich_text_zero_width_tail_is_stripped():
     doc = _rich_doc(("你好。\u200b", {}))
 
@@ -151,38 +171,172 @@ def _config(enabled):
 
 
 def test_rendering_helper_respects_switch():
-    from manga_translator.rendering import _omit_trailing_period_if_enabled
+    from manga_translator.rendering import _apply_omit_trailing_period
 
     disabled = _FakeRegion("你好。")
-    _omit_trailing_period_if_enabled(disabled, _config(False))
+    assert _apply_omit_trailing_period([disabled], _config(False)) == []
     assert disabled.translation == "你好。"
 
     enabled = _FakeRegion("你好。")
-    _omit_trailing_period_if_enabled(enabled, _config(True))
+    snapshots = _apply_omit_trailing_period([enabled], _config(True))
     assert enabled.translation == "你好"
+    assert len(snapshots) == 1
 
 
 def test_rendering_helper_rewrites_rich_text():
-    from manga_translator.rendering import _omit_trailing_period_if_enabled
+    from manga_translator.rendering import _apply_omit_trailing_period
 
     region = _FakeRegion("你好。", rich=_rich_doc(("你好。", {})))
-    _omit_trailing_period_if_enabled(region, _config(True))
+    _apply_omit_trailing_period([region], _config(True))
 
     assert region.translation_rich["blocks"][0]["inlines"][0]["text"] == "你好"
 
 
+def test_rendering_restores_original_period_after_render():
+    """渲染期的去句号必须撤回，否则会写回工程、关掉开关也回不来。"""
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("你好。")
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    assert region.translation == "你好"
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation == "你好。"
+
+
+def test_rendering_restore_keeps_layout_rewrites_and_restores_period():
+    """布局改写文本后，既保留换行等改写，也把原句号插回避免永久丢失。"""
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("你好世界。")
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    region.translation = "你好[BR]世界"
+    region.translation_raw = "你好[BR]世界"
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation == "你好[BR]世界。"
+    assert region.translation_raw == "你好[BR]世界。"
+
+
+def test_rendering_restore_handles_layout_rich_text_conversion_and_double_period():
+    """布局把纯文本转成 richtext.v1 后，仍能还原原句号，不导致编辑器二次剥离。"""
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("今天天气\n好。。")
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    assert region.translation == "今天天气\n好。"
+
+    # 模拟 sync_translation_raw_from_layout 把纯文本换行转成 richtext.v1
+    region.translation_raw = "今天天气\n好。"
+    region.set_translation_rich(
+        {
+            "format": "richtext.v1",
+            "blocks": [
+                {"type": "paragraph", "inlines": [{"type": "text", "text": "今天天气", "style": {}}]},
+                {"type": "paragraph", "inlines": [{"type": "text", "text": "好。", "style": {}}]},
+            ],
+        },
+        sync_plain=True,
+    )
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation_rich["blocks"][1]["inlines"][0]["text"] == "好。。"
+    assert region.translation_raw == "今天天气\n好。。"
+
+
+def test_rendering_restore_preserves_closing_quote_on_rich_text_layout():
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("“你好。”")
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    region.set_translation_rich(
+        {
+            "format": "richtext.v1",
+            "blocks": [
+                {"type": "paragraph", "inlines": [{"type": "text", "text": "“你", "style": {}}]},
+                {"type": "paragraph", "inlines": [{"type": "text", "text": "好”", "style": {}}]},
+            ],
+        },
+        sync_plain=True,
+    )
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation_rich["blocks"][1]["inlines"][0]["text"] == "好。”"
+
+
+def test_rendering_restore_does_not_duplicate_preexisting_translation_raw():
+    """API 渲染分支在去句号前已写入含句号的 translation_raw，不应重复插入句号。"""
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("你好。")
+    region.translation_raw = "你好。"
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    assert region.translation == "你好"
+    assert region.translation_raw == "你好。"
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation == "你好。"
+    assert region.translation_raw == "你好。"
+
+
+def test_rendering_restore_fixes_translation_raw():
+    from manga_translator.rendering import (
+        _apply_omit_trailing_period,
+        _restore_omit_trailing_period,
+    )
+
+    region = _FakeRegion("你好。")
+    snapshots = _apply_omit_trailing_period([region], _config(True))
+    region.translation_raw = "你好"
+
+    _restore_omit_trailing_period(snapshots)
+    assert region.translation == "你好。"
+    assert region.translation_raw == "你好。"
+
+
+def test_many_trailing_spaces_do_not_stall():
+    import time
+
+    text = "你好。" + (" " * 4000)
+    start = time.perf_counter()
+    result = strip_trailing_period(text)
+    elapsed = time.perf_counter() - start
+
+    assert result == "你好" + (" " * 4000)
+    assert elapsed < 0.2
+
+
 def test_switch_is_registered_once_in_settings_layout():
-    """设置页只按布局清单渲染；漏登记会导致开关整行不显示。"""
+    """设置页只按布局清单渲染；去句号相关开关都应归位在排版页签内。"""
     layout = json.loads(
         (ROOT / "desktop_qt_ui" / "ui" / "main_page" / "settings_tab_layout.json").read_text(
             encoding="utf-8"
         )
     )
     dotted = "render.omit_trailing_period"
+    legacy_dotted = "translator.remove_trailing_period"
     assert sum(tab["items"].count(dotted) for tab in layout["tabs"]) == 1
+    assert sum(tab["items"].count(legacy_dotted) for tab in layout["tabs"]) == 1
 
-    items = [item for tab in layout["tabs"] for item in tab["items"]]
+    typesetting_tab = next(tab for tab in layout["tabs"] if tab["title"] == "Typesetting")
+    items = typesetting_tab["items"]
     assert items.index(dotted) == items.index("render.remove_linebreak_punctuation") + 1
+    assert items.index(legacy_dotted) == items.index(dotted) + 1
 
 
 def test_switch_defaults_off_in_release_config_and_model():

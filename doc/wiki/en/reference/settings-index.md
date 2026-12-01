@@ -33,9 +33,9 @@ The settings page groups parameters by the left-side tabs; tab titles come from 
 | `General` | General | 通用 | 17 | [General and Application Settings](../desktop/settings/general-and-app.md), [CLI, Batch, and Output](../desktop/settings/cli-batch-and-output.md) |
 | `OCR` | OCR | 文字识别 | 17 | [OCR, Filtering, and Text-Line Merging](../desktop/settings/ocr-filter-and-merge.md) |
 | `Detection` | Detection | 检测 | 13 | [Detection](../desktop/settings/detection.md) |
-| `Translation` | Translation | 翻译 | 11 | [Translation settings](../desktop/settings/translation.md) |
+| `Translation` | Translation | 翻译 | 10 | [Translation settings](../desktop/settings/translation.md) |
 | `Inpainting` | Inpainting | 修复 | 10 | [Mask And Inpainting](../desktop/settings/mask-and-inpainting.md) |
-| `Typesetting` | Typesetting | 排版 | 28 | [Typesetting and Rendering](../desktop/settings/typesetting-and-rendering.md) |
+| `Typesetting` | Typesetting | 排版 | 32 | [Typesetting and Rendering](../desktop/settings/typesetting-and-rendering.md) |
 | `Mode Specific` | Mode Specific | 模式相关 | 12 | [Mode-Specific Workflows and Template Alignment](../desktop/settings/mode-specific.md), [Upscale and Colorization](../desktop/settings/upscale-and-colorization.md) |
 
 The seven tabs total 108 visible parameter rows.
@@ -114,7 +114,7 @@ The 13 parameters of this tab are explained in [Detection](../desktop/settings/d
 
 ### Translation {#tab-translation}
 
-The 11 parameters of this tab are explained in [Translation settings](../desktop/settings/translation.md).
+The 10 parameters of this tab are explained in [Translation settings](../desktop/settings/translation.md).
 
 | Stored value | English actual value | Simplified Chinese actual value | Jump to |
 | --- | --- | --- | --- |
@@ -125,7 +125,6 @@ The 11 parameters of this tab are explained in [Translation settings](../desktop
 | `translator.no_text_lang_skip` | Don't Skip Target Lang | 不跳过目标语言文本 | [#translator-no-text-lang-skip](../desktop/settings/translation.md#translator-no-text-lang-skip) |
 | `translator.extract_glossary` | Auto Extract Glossary | 自动提取新术语 | [#translator-extract-glossary](../desktop/settings/translation.md#translator-extract-glossary) |
 | `translator.max_requests_per_minute` | Max Requests Per Minute | 每分钟最大请求数 | [#translator-max-requests-per-minute](../desktop/settings/translation.md#translator-max-requests-per-minute) |
-| `translator.remove_trailing_period` | Auto Remove Final Period/Comma | 自动移除末尾句号逗号 | [#translator-remove-trailing-period](../desktop/settings/translation.md#translator-remove-trailing-period) |
 | `cli.context_size` | Context Pages | 上下文页数 | [#cli-context-size](../desktop/settings/translation.md#cli-context-size) |
 | `translator.convert_to_traditional` | Convert to Traditional Chinese | 简体转繁体 | [#translator-chinese-conversion](../desktop/settings/translation.md#translator-chinese-conversion) |
 | `translator.convert_to_simplified` | Convert to Simplified Chinese | 繁体转简体 | [#translator-chinese-conversion](../desktop/settings/translation.md#translator-chinese-conversion) |
@@ -150,7 +149,7 @@ The 11 parameters of this tab are explained in [Mask And Inpainting](../desktop/
 
 ### Typesetting {#tab-typesetting}
 
-The 29 parameters of this tab are explained in [Typesetting and Rendering](../desktop/settings/typesetting-and-rendering.md). The parameter sections of that page have no dedicated explicit anchors, so all rows link to the page itself.
+The 32 parameters of this tab are mainly explained in [Typesetting and Rendering](../desktop/settings/typesetting-and-rendering.md) (`translator.remove_trailing_period` is explained in [Translation settings](../desktop/settings/translation.md#translator-remove-trailing-period)). The remaining parameter sections have no dedicated explicit anchors, so those rows link to the page itself.
 
 | Stored value | English actual value | Simplified Chinese actual value | Jump to |
 | --- | --- | --- | --- |
@@ -163,6 +162,7 @@ The 29 parameters of this tab are explained in [Typesetting and Rendering](../de
 | `render.semantic_linebreak` | Chinese Semantic Line Break | 中文语义断句 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.remove_linebreak_punctuation` | Trim Around Line Breaks | 去除换行符周围逗号句号 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.omit_trailing_period` | Omit Final Period | 省略译文末尾句号 | [Page](../desktop/settings/typesetting-and-rendering.md) |
+| `translator.remove_trailing_period` | Auto Remove Final Period/Comma | 自动移除末尾句号逗号 | [#translator-remove-trailing-period](../desktop/settings/translation.md#translator-remove-trailing-period) |
 | `render.disable_auto_wrap` | AI Line Breaking | AI断句 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.optimize_line_breaks` | AI Line Break Auto Enlarge | AI断句自动扩大文字 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.strict_smart_scaling` | Don't Expand Box on Auto Enlarge | AI断句自动扩大文字下不扩大文本框 | [Page](../desktop/settings/typesetting-and-rendering.md) |
