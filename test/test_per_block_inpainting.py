@@ -153,6 +153,13 @@ def test_raw_mask_is_reserved_for_solid_fill(monkeypatch):
         return crop.copy()
 
     monkeypatch.setattr(translator_module, "solid_fill_pure_bubbles", fake_solid_fill)
+    # 掩码推导的纯色兜底（本地额外功能）会把这块纯黑背景整块填掉，逐块修复便无事可做；
+    # 本用例只验证「raw 蒙版留给纯色填充、修复模型拿精修蒙版」，故把兜底置空。
+    monkeypatch.setattr(
+        translator_module,
+        "solid_fill_uniform_balloons",
+        lambda img, remaining, tight: (img.copy(), remaining.copy(), 0),
+    )
     monkeypatch.setattr(translator_module, "dispatch_inpainting", fake_dispatch)
     monkeypatch.setattr(
         translator_module,
