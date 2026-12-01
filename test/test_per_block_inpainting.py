@@ -419,3 +419,38 @@ def test_touch_edge_detects_all_four_image_edges(monkeypatch):
         )
 
     assert seen == [True, True, True, True]
+
+
+def test_per_block_respects_inpainter_canvas_limit(monkeypatch):
+    """lama_large_512px 的 canvas_limit=512 必须在逐块路径同样生效。
+
+    整页路径在 _infer 里会把 inpainting_size 收缩到 canvas_limit；逐块路径若
+    按 2048 取桶，每块会先补到 1024 再被模型缩回 512，多一次重采样还多占显存。
+    """
+    image = np.zeros((1500, 1500, 3), dtype=np.uint8)
+    mask = np.zeros((1500, 1500), dtype=np.uint8)
+    mask[400:1000, 400:1000] = 255
+    ctx = Context(img_rgb=image, mask=mask, mask_raw=mask.copy(), text_regions=[])
+
+    shapes = []
+
+    async def fake_dispatch(inpainter, crop, crop_mask, config, inpainting_size, device, verbose):
+        shapes.append(crop.shape[:2])
+        return crop.copy()
+
+    monkeypatch.setattr(translator_module, "dispatch_inpainting", fake_dispatch)
+
+    config = SimpleNamespace(
+        ocr=SimpleNamespace(model_bubble_overlap_threshold=0.1),
+        inpainter=SimpleNamespace(
+            inpainter="lama_large_512px",
+            inpainting_precision="fp32",
+            inpainting_size=2048,
+            solid_fill_pure_bubbles=False,
+            per_block_inpainting=True,
+        ),
+    )
+
+    asyncio.run(_translator_for_inpainting()._run_inpainting(config, ctx))
+
+    assert shapes == [(512, 512)]

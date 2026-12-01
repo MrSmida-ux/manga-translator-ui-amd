@@ -53,6 +53,7 @@ from .detection.imported_yolo import (
     build_mask_from_textlines,
     load_imported_yolo_textlines,
 )
+from .inpainting import INPAINTERS
 from .inpainting import dispatch as dispatch_inpainting
 from .inpainting import prepare as prepare_inpainting
 from .inpainting import unload as unload_inpainting
@@ -3319,9 +3320,19 @@ class MangaTranslator:
                         finally:
                             block_dispatch_time += time.perf_counter() - t0
 
+                    # 带画布上限的修复器（lama_large_512px 的 canvas_limit=512）：
+                    # 整页路径在 _infer 里会把 inpainting_size 收缩到上限，逐块路径
+                    # 必须取同一个值，否则每块先按 1024 补齐再被模型缩回 512，
+                    # 多一次重采样（细节更糊）也多占一份显存。
+                    size_limit = int(config.inpainter.inpainting_size or 0)
+                    canvas_cap = int(getattr(
+                        INPAINTERS.get(config.inpainter.inpainter), 'canvas_limit', 0) or 0)
+                    if canvas_cap and (not size_limit or canvas_cap < size_limit):
+                        size_limit = canvas_cap
+
                     result, block_count = await inpaint_regions_per_block(
                         filled_img, remaining_mask, _inpaint_block, text_regions,
-                        config.inpainter.inpainting_size)
+                        size_limit)
                     # dispatch 含按需下载/加载模型，首次调用会明显偏大，故不称 model time
                     logger.info(
                         f"[Inpainting] Per-block inpainting completed: {block_count} blocks, "
