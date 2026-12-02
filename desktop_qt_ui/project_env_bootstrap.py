@@ -2,7 +2,7 @@
 
 背景：
 - 本项目的依赖只装在项目目录内的 ``Miniconda3\\envs\\manga-env``（或 ``.venv``），
-  系统 PATH 里的 Python（G 盘那套）是给其他项目用的。
+  系统 PATH 里的 Python 是给其他项目用的。
 - 从别的 shell / 解释器启动本程序时，继承来的 ``PATH``、``CONDA_PREFIX``、
   ``PYTHONHOME`` 会让 pip、git hook、模型下载器等子进程调到外面的解释器，
   表现为「明明装过却 import 不到」；同名系统环境变量还会顶掉 ``.env`` 里的密钥。
