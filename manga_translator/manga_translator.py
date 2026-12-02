@@ -314,6 +314,24 @@ def _parse_skip_font_scaling_flag(value, default: bool = True) -> bool:
         return default
     return bool(value)
 
+def _should_use_per_block_canvas_buckets(device: Optional[str]) -> bool:
+    """仅在 ROCm（AMD GPU）下默认启用逐块固定画布桶，避免 MIOpen 逐块重编译算子。
+
+    CUDA/MPS/CPU 动态尺寸开销低，默认保持自然正方形以避免无谓补边算力与多倍镜像。
+    可通过环境变量 MANGA_INPAINT_CANVAS_BUCKETS=1/0 显式覆写。
+    """
+    env = os.environ.get("MANGA_INPAINT_CANVAS_BUCKETS", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    return (
+        isinstance(device, str)
+        and device.startswith("cuda")
+        and bool(getattr(torch.version, "hip", None))
+    )
+
+
 class MangaTranslator:
     verbose: bool
     ignore_errors: bool
@@ -3330,12 +3348,14 @@ class MangaTranslator:
                     if canvas_cap and (not size_limit or canvas_cap < size_limit):
                         size_limit = canvas_cap
 
+                    use_canvas_buckets = _should_use_per_block_canvas_buckets(self.device)
                     result, block_count = await inpaint_regions_per_block(
                         filled_img, remaining_mask, _inpaint_block, text_regions,
-                        size_limit)
+                        size_limit, use_canvas_buckets=use_canvas_buckets)
                     # dispatch 含按需下载/加载模型，首次调用会明显偏大，故不称 model time
                     logger.info(
                         f"[Inpainting] Per-block inpainting completed: {block_count} blocks, "
+                        f"canvas_buckets={'on' if use_canvas_buckets else 'off'}, "
                         f"dispatch total {block_dispatch_time:.2f}s (incl. first model load)")
                     return result
 
