@@ -44,6 +44,7 @@ def get_dependency_group():
     if torch_type == "GPU":
         return "cuda12.6" if (variant or "").startswith("cu12") else "cuda13.0"
     elif torch_type == "AMD":
+        # ROCm 10.x 复用 rocm7.2.1 的公共依赖组（torch 由安装器按 gfx 型号单独装）
         return "rocm7.2.1"
     elif torch_type == "Metal":
         return "metal"

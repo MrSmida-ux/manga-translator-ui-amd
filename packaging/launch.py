@@ -153,10 +153,25 @@ def get_pytorch_index_candidates(primary_index_url):
 
 # ============================================================
 # pyproject.toml dependency groups 读取
-# 依赖声明在 pyproject.toml 中：公共依赖 + cpu/cuda13.0/cuda12.6/rocm7.2.1/metal 五个后端组
+# 依赖声明在 pyproject.toml 中：公共依赖 + cpu/cuda13.0/cuda12.6/rocm7.2.1/rocm10.2/metal 后端组
 # ============================================================
 PYPROJECT_FILE = PATH_ROOT / 'pyproject.toml'
-DEP_VARIANTS = ('cpu', 'cuda13.0', 'cuda12.6', 'rocm7.2.1', 'metal')
+DEP_VARIANTS = ('cpu', 'cuda13.0', 'cuda12.6', 'rocm7.2.1', 'rocm10.2', 'metal')
+
+# Windows AMD：ROCm 7.2.1 在 Radeon 官方矩阵内，用固定 URL 安装；
+# 10.x 只能走 AMD 的 PEP 503 索引，且 torch 的按架构内核要单独装。
+AMD_ROCM_DEFAULT_VARIANT = 'rocm7.2.1'
+AMD_ROCM_VARIANTS = ('rocm7.2.1', 'rocm10.2')
+AMD_ROCM_INDEX_URLS = {
+    'rocm10.2': 'https://stable.repo.amd.com/rocm/whl-next/',
+}
+AMD_ROCM_INDEX_PINS = {
+    'rocm10.2': {'torch': '2.13.0', 'torchvision': '0.28.0', 'sdk': '10.2.0'},
+}
+# ROCm 10.x 与 7.2.1 的公共依赖完全一致（torch 生态由安装器按 gfx 型号单独装），
+# 因此复用 7.2.1 的 dependency group，避免为一个只差 torch 的方案复制整份清单，
+# 也避免新增 group 后强迫所有平台的 uv.lock 重新生成。
+AMD_ROCM_GROUP_ALIAS = {'rocm10.2': 'rocm7.2.1'}
 
 _pyproject_cache = None
 
@@ -244,7 +259,8 @@ def get_variant_packages(variant):
     source_names = {k.lower() for k in sources}
 
     deps = list(project.get('dependencies', []))
-    deps += list(data.get('dependency-groups', {}).get(variant, []))
+    group_name = AMD_ROCM_GROUP_ALIAS.get(variant, variant)
+    deps += list(data.get('dependency-groups', {}).get(group_name, []))
 
     packages = []
     for dep in deps:
@@ -1242,7 +1258,8 @@ try:
     import torch
     # 检查 AMD ROCm
     if hasattr(torch.version, 'hip') and torch.version.hip:
-        print(f"AMD|ROCm {torch.version.hip}")
+        # 附带 wheel 的 local version tag（如 +rocm10.2.0），HIP 编号本身无法区分 ROCm 大版本
+        print(f"AMD|ROCm {torch.version.hip} (torch {torch.__version__})")
     # 检查 NVIDIA CUDA
     elif torch.cuda.is_available():
         cuda_version = torch.version.cuda
@@ -1289,6 +1306,89 @@ except OSError as e:
         return None, f"检测失败: {e}"
 
 
+def _detect_installed_amd_rocm_variant():
+    """返回已安装 AMD torch 对应的依赖方案（``rocm7.2.1`` / ``rocm10.2``）。
+
+    HIP 版本号（如 7.17.x）和 ROCm 版本号（10.2）不是同一套编号，不能拿 HIP 版本来
+    判断方案，只能看 wheel 的 local version tag。
+    """
+    pytorch_type, detail = detect_installed_pytorch_version()
+    if pytorch_type in ("AMD", "ROCm"):
+        return dependency_variant_from_pytorch(pytorch_type, detail)
+    return None
+
+
+# torch 的按架构内核（amd-torch-device-*）和 ROCm 设备包（rocm-sdk-device-*）只按
+# 具体型号发布（gfx1100），family 名（gfx110X-dgpu）无法区分时应向运行时查询。
+# 下面这些 family 本身只对应一个型号，可以直接映射。
+_AMD_GFX_SINGLE_DEVICE = {
+    'gfx1151': 'gfx1151',
+    'gfx1150': 'gfx1150',
+    'gfx1103': 'gfx1103',
+    'gfx942': 'gfx942',
+    'gfx950': 'gfx950',
+    'gfx90a': 'gfx90a',
+}
+
+
+def resolve_amd_gfx_device(family=None, interactive=False):
+    """返回具体 gfx 型号（如 ``gfx1100``），取不到返回 None。
+
+    ROCm 10.x 的 torch 内核与设备包按具体型号发布，family 名（gfx110X-dgpu）
+    不够用。优先问运行时（要求 torch 还没被卸载），否则退回 family 映射，
+    再不行让用户手输，避免安装流程走到一半才报错。
+    """
+    code = (
+        "import torch\n"
+        "print(torch.cuda.get_device_properties(0).gcnArchName.split(':')[0])\n"
+    )
+    try:
+        result = subprocess.run(
+            [python, '-c', code],
+            capture_output=True,
+            text=True,
+            timeout=PYTORCH_DETECTION_TIMEOUT,
+            encoding='utf-8',
+            errors='ignore'
+        )
+        arch = (result.stdout or '').strip()
+        if arch.startswith('gfx'):
+            return arch
+    except Exception:
+        pass
+
+    mapped = _AMD_GFX_SINGLE_DEVICE.get(str(family or '').strip().lower())
+    if mapped:
+        return mapped
+
+    if interactive:
+        print(f'⚠️  无法自动确定具体 gfx 型号（family: {family or "未知"}）')
+        typed = input('请输入具体型号（如 gfx1100，可用 amd-smi 查看）: ').strip().lower()
+        if typed.startswith('gfx'):
+            return typed
+    return None
+
+
+def build_amd_rocm_index_install(variant, device):
+    """拼出 ROCm 10.x 的 pip 安装命令。
+
+    torch 的按架构计算内核是可选 extra（torch[device-<gfx>]），漏装
+    amd-torch-device-<gfx> 会报 hipErrorInvalidKernelFile，所以显式列出。
+    """
+    index_url = AMD_ROCM_INDEX_URLS[variant]
+    pins = AMD_ROCM_INDEX_PINS[variant]
+    sdk = pins['sdk']
+    packages = [
+        f'rocm-sdk-device-{device}=={sdk}',
+        f'torch=={pins["torch"]}+rocm{sdk}',
+        f'torchvision=={pins["torchvision"]}+rocm{sdk}',
+        f'amd-torch-device-{device}=={pins["torch"]}+rocm{sdk}',
+    ]
+    pkgs_str = " ".join([f'"{p}"' for p in packages])
+    command = f'"{python}" -m pip install --no-cache-dir --index-url {index_url} {pkgs_str}'
+    return command, packages
+
+
 def dependency_variant_from_pytorch(pytorch_type, detail):
     """把已安装 PyTorch 类型映射到精确 dependency group。"""
     if pytorch_type == "GPU":
@@ -1296,7 +1396,8 @@ def dependency_variant_from_pytorch(pytorch_type, detail):
     if pytorch_type == "Metal":
         return 'metal'
     if pytorch_type in ("AMD", "ROCm"):
-        return 'rocm7.2.1'
+        # 用 torch wheel 的 +rocm<x> 本地标签区分大版本（HIP 编号与 ROCm 编号不是一套）
+        return 'rocm10.2' if '+rocm10' in (detail or '').lower() else AMD_ROCM_DEFAULT_VARIANT
     if pytorch_type == "CPU":
         return 'cpu'
     return None
@@ -1618,6 +1719,8 @@ def prepare_environment(args):
     # 根据 GPU 类型选择 dependency group
     use_amd_pytorch = False  # 初始化AMD PyTorch标志
     amd_gfx_version = None    # 初始化gfx版本
+    # 具体装哪个 ROCm 版本：None 表示还没选，后面按依赖方案/已安装版本决定
+    amd_rocm_variant = None
     
     if args.requirements != 'auto':
         # 用户手动指定,尊重用户选择
@@ -1626,8 +1729,10 @@ def prepare_environment(args):
             print(f'错误: 无效的依赖方案 "{args.requirements}"，可选: {", ".join(DEP_VARIANTS)}')
             return False, None
         # 如果手动指定了 amd 方案，需要检测 gfx 版本并安装 AMD PyTorch
-        if requirements_file == 'rocm7.2.1':
+        # rocm10.2 与 rocm7.2.1 走同一个流程，只差最终装哪个版本的 SDK/torch
+        if requirements_file in AMD_ROCM_VARIANTS:
             use_amd_pytorch = True
+            amd_rocm_variant = requirements_file
             detected_installed_amd = False
             # 尝试从环境中检测已安装的 AMD PyTorch 版本（在子进程中检测）
             try:
@@ -1659,11 +1764,16 @@ except:
                         # 已安装 AMD ROCm PyTorch，获取版本信息
                         print('\n检测到已安装 AMD ROCm PyTorch')
                         print(f'ROCm 版本: {rocm_version}')
+                        installed_rocm_variant = _detect_installed_amd_rocm_variant()
+                        if installed_rocm_variant:
+                            print(f'对应依赖方案: {installed_rocm_variant}')
                         print()
                         
                         # 询问是否更新
                         update_choice = input('是否更新 AMD ROCm PyTorch? (y/n, 默认n): ').strip().lower()
                         if update_choice in ['y', 'yes']:
+                            # 重装保持当前 ROCm 大版本，避免把 10.x 降回 7.2.1
+                            amd_rocm_variant = installed_rocm_variant or AMD_ROCM_DEFAULT_VARIANT
                             # 自动检测 gfx 版本
                             detected_gfx, arch_name, has_torch = detect_amd_gfx_version(gpu_name) if gpu_name else (None, None, False)
                             
@@ -1705,7 +1815,7 @@ except:
             
             if not use_amd_pytorch:
                 # 未安装或非 AMD PyTorch
-                if requirements_file == 'rocm7.2.1':
+                if requirements_file in AMD_ROCM_VARIANTS:
                     if detected_installed_amd:
                         print('\n检测到已安装 AMD ROCm PyTorch，本次不更新。')
                     else:
@@ -1860,6 +1970,7 @@ except:
             print('  [1] AMD ROCm GPU 版本 (实验性,需要兼容的 AMD 显卡)')
             print('  [2] CPU 版本 (推荐,兼容性好)')
             print('  ⚠️ Windows 版 ROCm 7.2.1 PyTorch 需要 AMD 显卡驱动 26.2.2')
+            print('  ℹ️ 需要 ROCm 10.2（非官方矩阵）时先设 MGT_AMD_ROCM_VARIANT=rocm10.2')
             print()
             
             if detected_gfx and has_torch:
@@ -2016,6 +2127,25 @@ except:
     
     windows_amd_install = use_amd_pytorch and sys.platform == 'win32'
 
+    # 具体装哪个 ROCm 版本：命令行显式指定 > 已安装版本 > 默认 7.2.1
+    if windows_amd_install:
+        if amd_rocm_variant is None:
+            env_variant = normalize_variant(os.environ.get('MGT_AMD_ROCM_VARIANT'))
+            explicit_variant = normalize_variant(args.requirements)
+            if env_variant in AMD_ROCM_VARIANTS:
+                # 新装时没有已安装版本可参考，用环境变量显式选 10.2
+                amd_rocm_variant = env_variant
+                print(f'[INFO] 由 MGT_AMD_ROCM_VARIANT 指定 AMD 方案: {amd_rocm_variant}')
+            elif explicit_variant in AMD_ROCM_VARIANTS:
+                amd_rocm_variant = explicit_variant
+            else:
+                amd_rocm_variant = _detect_installed_amd_rocm_variant() or AMD_ROCM_DEFAULT_VARIANT
+
+    # 必须在卸载 torch 之前查询具体型号：卸载后运行时信息就没了
+    amd_gfx_device = None
+    if windows_amd_install and amd_rocm_variant in AMD_ROCM_INDEX_URLS:
+        amd_gfx_device = resolve_amd_gfx_device(amd_gfx_version, interactive=True)
+
     # 检查是否需要卸载不匹配的 PyTorch 版本
     need_reinstall = False
     
@@ -2026,7 +2156,15 @@ except:
             installed_pytorch_type, installed_detail
         )
 
-        if installed_variant is not None and installed_variant != requirements_file:
+        # 7.2.1 与 10.2 同属 AMD，切换由 amd_rocm_variant 决定，不算版本冲突
+        amd_variant_switch = (
+            installed_variant in AMD_ROCM_VARIANTS
+            and requirements_file in AMD_ROCM_VARIANTS
+        )
+
+        if (installed_variant is not None
+                and installed_variant != requirements_file
+                and not amd_variant_switch):
             print('\n' + '=' * 50)
             print('⚠️  警告: 检测到 PyTorch 版本不匹配')
             print('=' * 50)
@@ -2073,46 +2211,82 @@ except:
         print('=' * 50)
         if amd_gfx_version:
             print(f'gfx 版本: {amd_gfx_version}')
-        print('模式: ROCm SDK 7.2.1 固定 URL 安装')
-        print('⚠️  前置要求: Windows 版 ROCm 7.2.1 PyTorch 必须安装 AMD 显卡驱动 26.2.2')
-        print()
+        amd_rocm_variant = amd_rocm_variant or AMD_ROCM_DEFAULT_VARIANT
 
-        # 第1步：先安装 ROCm SDK 依赖
-        rocm_sdk_urls = [
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl",
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl",
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl",
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz",
-        ]
+        if amd_rocm_variant in AMD_ROCM_INDEX_URLS:
+            # ROCm 10.x 没有 7.x 那种固定 tar.gz 组合，只能走 AMD 的 PEP 503 索引
+            sdk = AMD_ROCM_INDEX_PINS[amd_rocm_variant]['sdk']
+            device = amd_gfx_device
+            if not device:
+                print('[ERROR] 无法确定具体 gfx 型号：ROCm 10.x 的 torch 内核按型号分发。')
+                print('        请先确认具体型号后重试：')
+                print('        python -c "import torch;print(torch.cuda.get_device_properties(0).gcnArchName)"')
+                print('        或选择 CPU 版本。')
+                return False, None
 
-        # 第2步：再安装 PyTorch 三件套
-        rocm_torch_urls = [
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchaudio-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
-            "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
-        ]
+            print(f'模式: AMD whl-next 索引安装（{amd_rocm_variant}）')
+            print(f'设备: {device}')
+            print('⚠️  实验性: 该组合不在 Radeon Windows 官方支持矩阵内')
+            print()
 
-        sdk_urls_str = " ".join([f'"{u}"' for u in rocm_sdk_urls])
-        torch_urls_str = " ".join([f'"{u}"' for u in rocm_torch_urls])
-        install_sdk_cmd = f'"{python}" -m pip install --no-cache-dir {sdk_urls_str}'
-        install_torch_cmd = f'"{python}" -m pip install --no-cache-dir {torch_urls_str}'
+            install_cmd, _packages = build_amd_rocm_index_install(amd_rocm_variant, device)
 
-        try:
-            run(install_sdk_cmd, "步骤 1/2: 安装 AMD ROCm SDK 依赖", "AMD ROCm SDK 依赖安装失败", live=True)
-            run(install_torch_cmd, "步骤 2/2: 安装 AMD ROCm PyTorch", "AMD ROCm PyTorch 安装失败", live=True)
-            print('\n✓ AMD ROCm PyTorch 安装完成')
-            print('\n⚠️  注意:')
-            print('  - AMD ROCm PyTorch 是实验性功能')
-            print('  - 首次运行可能需要编译某些操作')
-            print('  - 如果遇到问题,请使用 CPU 版本')
-        except Exception as e:
-            print(f'\n✗ AMD ROCm PyTorch 安装失败: {e}')
-            print('\n建议:')
-            print('  1. 检查网络连接')
-            print('  2. 确认 Python 版本为 3.12')
-            print('  3. 如果仍有问题,请使用 CPU 版本重新安装')
-            # 安装失败，返回失败状态
-            return False, None
+            try:
+                run(install_cmd, f"安装 AMD ROCm {sdk} 运行时与 PyTorch", "AMD ROCm PyTorch 安装失败", live=True)
+                print('\n✓ AMD ROCm PyTorch 安装完成')
+                print('\n⚠️  注意:')
+                print('  - ROCm 10.x 在 Windows 上属于实验性组合')
+                print('  - 首次推理会重建 MIOpen 调优库，比较慢，属正常')
+                print('  - 如果遇到问题,请切回 7.2.1 或 CPU 版本')
+            except Exception as e:
+                print(f'\n✗ AMD ROCm PyTorch 安装失败: {e}')
+                print('\n建议:')
+                print('  1. 检查网络连接（需要能访问 stable.repo.amd.com）')
+                print('  2. 确认 Python 版本为 3.12')
+                print('  3. 如果仍有问题,请切回 7.2.1 或 CPU 版本')
+                # 安装失败，返回失败状态
+                return False, None
+        else:
+            print('模式: ROCm SDK 7.2.1 固定 URL 安装')
+            print('⚠️  前置要求: Windows 版 ROCm 7.2.1 PyTorch 必须安装 AMD 显卡驱动 26.2.2')
+            print()
+
+            # 第1步：先安装 ROCm SDK 依赖
+            rocm_sdk_urls = [
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl",
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl",
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl",
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz",
+            ]
+
+            # 第2步：再安装 PyTorch 三件套
+            rocm_torch_urls = [
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchaudio-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
+                "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
+            ]
+
+            sdk_urls_str = " ".join([f'"{u}"' for u in rocm_sdk_urls])
+            torch_urls_str = " ".join([f'"{u}"' for u in rocm_torch_urls])
+            install_sdk_cmd = f'"{python}" -m pip install --no-cache-dir {sdk_urls_str}'
+            install_torch_cmd = f'"{python}" -m pip install --no-cache-dir {torch_urls_str}'
+
+            try:
+                run(install_sdk_cmd, "步骤 1/2: 安装 AMD ROCm SDK 依赖", "AMD ROCm SDK 依赖安装失败", live=True)
+                run(install_torch_cmd, "步骤 2/2: 安装 AMD ROCm PyTorch", "AMD ROCm PyTorch 安装失败", live=True)
+                print('\n✓ AMD ROCm PyTorch 安装完成')
+                print('\n⚠️  注意:')
+                print('  - AMD ROCm PyTorch 是实验性功能')
+                print('  - 首次运行可能需要编译某些操作')
+                print('  - 如果遇到问题,请使用 CPU 版本')
+            except Exception as e:
+                print(f'\n✗ AMD ROCm PyTorch 安装失败: {e}')
+                print('\n建议:')
+                print('  1. 检查网络连接')
+                print('  2. 确认 Python 版本为 3.12')
+                print('  3. 如果仍有问题,请使用 CPU 版本重新安装')
+                # 安装失败，返回失败状态
+                return False, None
 
     # 检查并安装其他依赖
     if not PYPROJECT_FILE.exists():

@@ -304,3 +304,35 @@ def test_legacy_rocm_runtime_preserves_rocm_group(monkeypatch):
         "ROCm",
         "ROCm 7.2.53211-158bd99533",
     )
+
+
+def test_installed_rocm10_runtime_uses_rocm10_variant(monkeypatch):
+    launch = load_launch("launch_installed_rocm10_variant_test")
+    detail = "ROCm 7.17.26434 (torch 2.13.0+rocm10.2.0)"
+    monkeypatch.setattr(
+        launch,
+        "detect_installed_pytorch_version",
+        lambda: ("AMD", detail),
+    )
+
+    assert launch.get_requirements_file_from_env() == ("rocm10.2", "AMD", detail)
+
+
+def test_rocm10_variant_reuses_rocm72_dependency_group():
+    launch = load_launch("launch_rocm10_group_alias_test")
+
+    assert "rocm10.2" in launch.DEP_VARIANTS
+    # 10.x 只差 torch 生态（由安装器按 gfx 型号单独装），公共依赖复用 7.2.1
+    assert launch.get_variant_packages("rocm10.2") == launch.get_variant_packages("rocm7.2.1")
+
+
+def test_rocm10_install_command_includes_device_kernel_package():
+    launch = load_launch("launch_rocm10_install_command_test")
+
+    command, packages = launch.build_amd_rocm_index_install("rocm10.2", "gfx1100")
+
+    assert "https://stable.repo.amd.com/rocm/whl-next/" in command
+    # 漏装按架构的内核包会报 hipErrorInvalidKernelFile
+    assert "amd-torch-device-gfx1100==2.13.0+rocm10.2.0" in packages
+    assert "rocm-sdk-device-gfx1100==10.2.0" in packages
+    assert "torch==2.13.0+rocm10.2.0" in packages
