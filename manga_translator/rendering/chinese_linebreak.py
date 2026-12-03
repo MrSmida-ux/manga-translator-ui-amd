@@ -18,14 +18,6 @@ from typing import Any, Callable, Optional, Tuple
 
 import cv2
 import numpy as np
-import torch
-
-# ROCm 10.2 的 Windows wheel 里 flash / mem-efficient SDPA 内核是坏的
-# （hipErrorInvalidImage），HanLP 的 BERT 粗分词在 GPU 上走 SDPA 会抛异常。
-# 这里在模块加载时关掉这两个后端（只在 ROCm 下），让它们回落 math。
-if getattr(torch.version, "hip", None):
-    torch.backends.cuda.enable_flash_sdp(False)
-    torch.backends.cuda.enable_mem_efficient_sdp(False)
 
 warnings.filterwarnings("ignore", message=".*pynvml package is deprecated.*", category=FutureWarning)
 
