@@ -183,6 +183,17 @@ class KoharuLayoutHighresDetector(OfflineDetector):
             from rfdetr import RFDETRSeg2XLarge
             from rfdetr.config import PretrainWeightsCompatibilityWarning
 
+            # ROCm 10.2 的 Windows wheel 里 flash / mem-efficient SDPA 内核是坏的
+            # （hipErrorInvalidImage），只能退回 math；而 math 会把注意力矩阵完整展开。
+            # 该模型 12 层 backbone 中有 3 层是全注意力，1920px 下 25600 tokens
+            # 的 math 注意力每层要 4 GB+，24 GB 卡装不下。把全部层统一切到窗口
+            # 注意力（6400 tokens/窗）后降到 ~0.5 GB/层，可正常推理。
+            # CUDA / MPS 后端不受影响。
+            is_rocm = bool(getattr(torch.version, "hip", None))
+            if is_rocm and self.torch_device.type == "cuda":
+                torch.backends.cuda.enable_flash_sdp(False)
+                torch.backends.cuda.enable_mem_efficient_sdp(False)
+
             class_names = [
                 self.class_id_to_label[i]
                 for i in sorted(self.class_id_to_label.keys())
@@ -196,6 +207,19 @@ class KoharuLayoutHighresDetector(OfflineDetector):
                     num_classes=len(class_names),
                     device=self.device,
                 )
+                if is_rocm:
+                    # 必须在 optimize_for_inference 之前改：它会 deepcopy 模型，
+                    # 之后再改 config 不会影响推理用的副本。
+                    def _use_all_window_attention(module):
+                        cfg = getattr(module, "config", None)
+                        if cfg is not None and hasattr(cfg, "window_block_indexes"):
+                            cfg.window_block_indexes = list(
+                                range(getattr(cfg, "num_hidden_layers", 12))
+                            )
+                        for child in module.children():
+                            _use_all_window_attention(child)
+
+                    _use_all_window_attention(model.model.model)
             state_dict = load_file(weights_path, device="cpu")
             incompatible = model.model.model.load_state_dict(state_dict, strict=True)
             if incompatible.missing_keys or incompatible.unexpected_keys:

@@ -387,6 +387,13 @@ class ModelWrapper(ABC):
         '''
         Loads models into memory. Has to be called before `forward`.
         '''
+        # ROCm 10.2 的 Windows wheel 里 flash / mem-efficient SDPA 内核是坏的
+        # （hipErrorInvalidImage），且不会自动回落到 math。统一在模型加载时
+        # 关掉这两个后端，覆盖 HanLP 分词、检测等所有走 SDPA 的推理路径。
+        # CUDA / MPS / CPU 不受影响。
+        if getattr(torch.version, "hip", None):
+            torch.backends.cuda.enable_flash_sdp(False)
+            torch.backends.cuda.enable_mem_efficient_sdp(False)
         if not self.is_downloaded():
             await self.download()
         if not self.is_loaded():
