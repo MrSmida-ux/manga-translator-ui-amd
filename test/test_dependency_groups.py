@@ -334,5 +334,16 @@ def test_rocm10_install_command_includes_device_kernel_package():
     assert "https://stable.repo.amd.com/rocm/whl-next/" in command
     # 漏装按架构的内核包会报 hipErrorInvalidKernelFile
     assert "amd-torch-device-gfx1100==2.13.0+rocm10.2.0" in packages
+    # 漏装 family 包（aotriton.images）会报 hipErrorInvalidImage
+    assert "amd-torch-device-gfx110x==2.13.0+rocm10.2.0" in packages
     assert "rocm-sdk-device-gfx1100==10.2.0" in packages
     assert "torch==2.13.0+rocm10.2.0" in packages
+
+
+def test_amd_gfx_family_mapping():
+    launch = load_launch("launch_amd_gfx_family_test")
+
+    assert launch.amd_gfx_family("gfx1100") == "gfx110x"
+    assert launch.amd_gfx_family("gfx1102") == "gfx110x"
+    assert launch.amd_gfx_family("gfx1151") == "gfx115x"
+    assert launch.amd_gfx_family("gfx1201") == "gfx12-0"

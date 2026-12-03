@@ -1369,11 +1369,28 @@ def resolve_amd_gfx_device(family=None, interactive=False):
     return None
 
 
+def amd_gfx_family(device):
+    """把具体 gfx 型号映射到 family 包名（如 gfx1100 -> gfx110x）。
+
+    AMD Windows wheel 把 AOTriton 内核拆成两个包：精确型号包提供 torch/.kpack，
+    family 包提供 torch/lib/aotriton.images/。只装前者时 flash SDPA 会报
+    hipErrorInvalidImage，所以两个都要装。
+    """
+    device = (device or '').strip().lower()
+    if device.startswith('gfx12'):
+        return 'gfx12-0'
+    for prefix in ('gfx110', 'gfx115'):
+        if device.startswith(prefix):
+            return prefix + 'x'
+    return None
+
+
 def build_amd_rocm_index_install(variant, device):
     """拼出 ROCm 10.x 的 pip 安装命令。
 
     torch 的按架构计算内核是可选 extra（torch[device-<gfx>]），漏装
-    amd-torch-device-<gfx> 会报 hipErrorInvalidKernelFile，所以显式列出。
+    amd-torch-device-<gfx> 会报 hipErrorInvalidKernelFile；漏装 family 包
+    （提供 aotriton.images）则会报 hipErrorInvalidImage。两者都要显式列出。
     """
     index_url = AMD_ROCM_INDEX_URLS[variant]
     pins = AMD_ROCM_INDEX_PINS[variant]
@@ -1384,6 +1401,9 @@ def build_amd_rocm_index_install(variant, device):
         f'torchvision=={pins["torchvision"]}+rocm{sdk}',
         f'amd-torch-device-{device}=={pins["torch"]}+rocm{sdk}',
     ]
+    family = amd_gfx_family(device)
+    if family:
+        packages.append(f'amd-torch-device-{family}=={pins["torch"]}+rocm{sdk}')
     pkgs_str = " ".join([f'"{p}"' for p in packages])
     command = f'"{python}" -m pip install --no-cache-dir --index-url {index_url} {pkgs_str}'
     return command, packages
