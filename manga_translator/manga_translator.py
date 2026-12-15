@@ -34,11 +34,13 @@ from .utils import (
     is_valuable_text,
     load_image,
     open_pil_image,
+    resolve_effective_region_line_count,
     save_pil_image,
     sort_regions,
     visualize_textblocks,
 )
 from .utils.batch_skip import BatchInputPlan, input_path, plan_batch_inputs, slice_batch_indices
+from .utils.generic import clean_text_for_langid, is_non_linguistic_symbol_char
 from .utils.onnx_runtime import set_onnx_gpu_disabled
 from .utils.text_filter import match_filter
 
@@ -88,9 +90,16 @@ from .translators import (
     unload as unload_translation,
 )
 from .translators.common import (
-    ISO_639_1_TO_KEEP_LANGUAGES,
     ISO_639_1_TO_VALID_LANGUAGES,
-    KEEP_LANGUAGES,
+    KEEP_LANG_SCRIPT_ARABIC,
+    KEEP_LANG_SCRIPT_BOPOMOFO,
+    KEEP_LANG_SCRIPT_CJK_SHARED,
+    KEEP_LANG_SCRIPT_CYRILLIC,
+    KEEP_LANG_SCRIPT_HANGUL,
+    KEEP_LANG_SCRIPT_KANA,
+    KEEP_LANG_SCRIPT_LATIN,
+    KEEP_LANG_SCRIPT_THAI,
+    KEEP_LANGUAGE_SCRIPT_FAMILIES,
 )
 from .upscaling import dispatch as dispatch_upscaling
 from .upscaling import prepare as prepare_upscaling
@@ -121,13 +130,21 @@ def _has_translation_text(value) -> bool:
 ARCHIVE_EXTRACT_IMAGE_DIRNAME = 'original_images'
 ARCHIVE_EXTRACT_META_FILENAME = '.extract_meta.json'
 _KEEP_LANG_NONE_VALUES = {'', 'NONE', 'OFF', 'DISABLED'}
-_DETECTED_KEEP_LANG_CODES = set(KEEP_LANGUAGES.keys())
-_KEEP_LANG_CJK_SHARED = 'CJK_SHARED'
-_KEEP_LANG_SHARED_CJK_TARGETS = frozenset({'CHS', 'CHT', 'JPN'})
-_ENGLISH_KEEP_FILTER_PUNCTUATION = frozenset(
-    ".,!?;:'\"-()[]{}<>/&@#%+*=~_|`$^\\"
-    "…“”‘’–—"
+_KEEP_LANG_SCRIPT_PATTERNS = (
+    (KEEP_LANG_SCRIPT_KANA, re.compile(r'[\p{Hiragana}\p{Katakana}]')),
+    (KEEP_LANG_SCRIPT_HANGUL, re.compile(r'\p{Hangul}')),
+    (KEEP_LANG_SCRIPT_BOPOMOFO, re.compile(r'\p{Bopomofo}')),
+    (KEEP_LANG_SCRIPT_CJK_SHARED, re.compile(r'\p{Han}')),
+    (KEEP_LANG_SCRIPT_CYRILLIC, re.compile(r'\p{Cyrillic}')),
+    (KEEP_LANG_SCRIPT_ARABIC, re.compile(r'\p{Arabic}')),
+    (KEEP_LANG_SCRIPT_THAI, re.compile(r'\p{Thai}')),
+    (KEEP_LANG_SCRIPT_LATIN, re.compile(r'\p{Latin}')),
 )
+# Each CJK/Kana/Hangul/Bopomofo glyph carries roughly a syllable/morpheme (~5
+# alphabetic letters), so scoring all scripts on one weighted scale preserves
+# CJK bubbles with embedded Latin acronyms (e.g. "VIP会员", "BOSS战", "HPが100回復")
+# while keeping long Latin/Cyrillic sentences resilient to a stray OCR glyph.
+_KEEP_LANG_CJK_CHAR_WEIGHT = 5
 
 
 class FileTranslationFailure(Exception):
@@ -171,105 +188,102 @@ def _resolve_archive_output_dir_from_extracted_image(image_path: str, output_fol
     return archive_output_dir
 
 
-def _is_likely_english_text_for_keep_filter(text: str) -> bool:
+def _count_keep_language_scripts(text: str) -> dict[str, int]:
     normalized = unicodedata.normalize('NFKC', str(text or '').strip())
     if not normalized:
-        return False
+        return {}
 
-    has_latin_letter = False
+    counts: dict[str, int] = {}
     for char in normalized:
-        if char.isspace() or char.isdigit():
+        if is_non_linguistic_symbol_char(char) or char == '\u30fc':
             continue
-        if char in _ENGLISH_KEEP_FILTER_PUNCTUATION:
+
+        matched_script = None
+        for script_name, pattern in _KEEP_LANG_SCRIPT_PATTERNS:
+            if pattern.match(char):
+                matched_script = script_name
+                break
+
+        if matched_script is not None:
+            counts[matched_script] = counts.get(matched_script, 0) + 1
             continue
 
         category = unicodedata.category(char)
-        if category.startswith('L') and 'LATIN' in unicodedata.name(char, ''):
-            has_latin_letter = True
+        # Ignore script-neutral combining marks (e.g. NFD Latin accents) and
+        # script-neutral modifier letters (e.g. U+02BC modifier apostrophe).
+        if category in ('Mn', 'Lm'):
             continue
 
-        return False
+        counts['OTHER'] = counts.get('OTHER', 0) + 1
 
-    return has_latin_letter
+    return counts
 
 
-def _normalize_detected_keep_language(lang_code: Optional[str]) -> str:
-    value = str(lang_code or '').strip()
-    if not value:
+def _detect_region_keep_language(text: str, keep_lang: Optional[str] = None) -> str:
+    """Detect a region's Unicode writing-system family for keep_lang filtering.
+
+    The optional ``keep_lang`` argument is retained for API compatibility;
+    detection is deterministic by script family rather than statistical langid.
+    """
+    del keep_lang
+    counts = _count_keep_language_scripts(text)
+    if not counts:
         return 'UNKNOWN'
 
-    upper_value = value.upper()
-    if upper_value in _DETECTED_KEEP_LANG_CODES:
-        return upper_value
+    scores: dict[str, int] = {}
+    kana_count = counts.get(KEEP_LANG_SCRIPT_KANA, 0)
+    hangul_count = counts.get(KEEP_LANG_SCRIPT_HANGUL, 0)
+    bopomofo_count = counts.get(KEEP_LANG_SCRIPT_BOPOMOFO, 0)
+    han_count = counts.get(KEEP_LANG_SCRIPT_CJK_SHARED, 0)
 
-    mapped = ISO_639_1_TO_KEEP_LANGUAGES.get(value.lower())
-    if mapped:
-        return mapped.upper()
+    cjk_marker_count = int(kana_count > 0) + int(hangul_count > 0) + int(bopomofo_count > 0)
+    if cjk_marker_count > 0:
+        if kana_count > 0:
+            scores[KEEP_LANG_SCRIPT_KANA] = (
+                kana_count + (han_count if cjk_marker_count == 1 else 0)
+            ) * _KEEP_LANG_CJK_CHAR_WEIGHT
+        if hangul_count > 0:
+            scores[KEEP_LANG_SCRIPT_HANGUL] = (
+                hangul_count + (han_count if cjk_marker_count == 1 else 0)
+            ) * _KEEP_LANG_CJK_CHAR_WEIGHT
+        if bopomofo_count > 0:
+            scores[KEEP_LANG_SCRIPT_BOPOMOFO] = (
+                bopomofo_count + (han_count if cjk_marker_count == 1 else 0)
+            ) * _KEEP_LANG_CJK_CHAR_WEIGHT
+    elif han_count > 0:
+        scores[KEEP_LANG_SCRIPT_CJK_SHARED] = han_count * _KEEP_LANG_CJK_CHAR_WEIGHT
 
-    return 'UNKNOWN'
+    for script_name in (
+        KEEP_LANG_SCRIPT_CYRILLIC,
+        KEEP_LANG_SCRIPT_ARABIC,
+        KEEP_LANG_SCRIPT_THAI,
+        KEEP_LANG_SCRIPT_LATIN,
+    ):
+        script_count = counts.get(script_name, 0)
+        if script_count > 0:
+            scores[script_name] = script_count
 
+    other_count = counts.get('OTHER', 0)
+    if other_count > 0:
+        scores['UNKNOWN'] = other_count
 
-def _normalize_keep_filter_script_candidate(text: str) -> str:
-    normalized = unicodedata.normalize('NFKC', str(text or '').strip())
-    if not normalized:
-        return ''
-
-    normalized = re.sub(r'^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$', '', normalized)
-    return normalized
-
-
-def _detect_script_based_keep_language(text: str) -> Optional[str]:
-    candidate = _normalize_keep_filter_script_candidate(text)
-    if not candidate:
-        return None
-
-    meaningful_chars = []
-    for char in candidate:
-        category = unicodedata.category(char)
-        if char.isspace() or char.isdigit() or category.startswith(('P', 'S')):
-            continue
-        meaningful_chars.append(char)
-
-    if not meaningful_chars:
-        return None
-
-    meaningful_text = ''.join(meaningful_chars)
-    if re.search(r'[\p{Hiragana}\p{Katakana}]', meaningful_text):
-        return 'JPN'
-    if re.search(r'\p{Hangul}', meaningful_text):
-        return 'KOR'
-    if re.fullmatch(r'\p{Han}+', meaningful_text):
-        return _KEEP_LANG_CJK_SHARED
-
-    return None
-
-
-def _detect_region_keep_language(text: str) -> str:
-    text = str(text or '').strip()
-    if not text:
+    if not scores:
         return 'UNKNOWN'
 
-    if _is_likely_english_text_for_keep_filter(text):
-        return 'ENG'
-
-    detected_by_script = _detect_script_based_keep_language(text)
-    if detected_by_script:
-        return detected_by_script
-
-    try:
-        detected_lang, _ = langid.classify(text)
-    except Exception:
-        return 'UNKNOWN'
-
-    return _normalize_detected_keep_language(detected_lang)
+    return max(scores.items(), key=lambda item: item[1])[0]
 
 
 def _keep_language_matches(detected_lang: str, keep_lang: str) -> bool:
-    if detected_lang == keep_lang:
+    detected = str(detected_lang or '').strip().upper()
+    target = str(keep_lang or '').strip().upper()
+    if not detected or detected == 'UNKNOWN' or not target:
+        return False
+    if detected == target:
         return True
-    if keep_lang in {'CHS', 'CHT'} and detected_lang in {'CHS', 'CHT'}:
+    if target in {'CHS', 'CHT'} and detected in {'CHS', 'CHT'}:
         return True
-    if detected_lang == _KEEP_LANG_CJK_SHARED and keep_lang in _KEEP_LANG_SHARED_CJK_TARGETS:
+    allowed_families = KEEP_LANGUAGE_SCRIPT_FAMILIES.get(target)
+    if allowed_families and detected in allowed_families:
         return True
     return False
 
@@ -338,6 +352,30 @@ def _should_use_per_block_canvas_buckets(device: Optional[str]) -> bool:
         and device.startswith("cuda")
         and bool(getattr(torch.version, "hip", None))
     )
+
+
+def _clear_cuda_per_block_caches(device: Optional[Any]) -> None:
+    """在非 ROCm 的 NVIDIA CUDA 逐块修复变尺寸或收尾时清理 cuFFT 计划与显存碎片。"""
+    device_str = str(device) if device is not None else ""
+    if (
+        not device_str.startswith("cuda")
+        or bool(getattr(torch.version, "hip", None))
+        or not torch.cuda.is_available()
+    ):
+        return
+    try:
+        dev = torch.device(device_str)
+        device_index = dev.index if dev.index is not None else torch.cuda.current_device()
+        cufft_cache = getattr(torch.backends.cuda, "cufft_plan_cache", None)
+        if cufft_cache is not None:
+            try:
+                cufft_cache[device_index].clear()
+            except Exception:
+                cufft_cache.clear()
+        with torch.cuda.device(device_index):
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
 
 
 class MangaTranslator:
@@ -2967,10 +3005,14 @@ class MangaTranslator:
             filtered_textlines = []  
             for txtln in ctx.textlines:  
                 try:  
-                    detected_lang, confidence = langid.classify(txtln.text)
-                    source_language = ISO_639_1_TO_VALID_LANGUAGES.get(detected_lang, 'UNKNOWN')
-                    if source_language != 'UNKNOWN':
-                        source_language = source_language.upper()
+                    cleaned_txt = clean_text_for_langid(txtln.text)
+                    if cleaned_txt:
+                        detected_lang, confidence = langid.classify(cleaned_txt)
+                        source_language = ISO_639_1_TO_VALID_LANGUAGES.get(detected_lang, 'UNKNOWN')
+                        if source_language != 'UNKNOWN':
+                            source_language = source_language.upper()
+                    else:
+                        source_language = 'UNKNOWN'
                 except Exception:  
                     source_language = 'UNKNOWN'  
     
@@ -3181,7 +3223,7 @@ class MangaTranslator:
             region.text = stripped_text.strip()
 
             if keep_lang_enabled and region.text:
-                detected_keep_lang = _detect_region_keep_language(region.text)
+                detected_keep_lang = _detect_region_keep_language(region.text, keep_lang=keep_lang)
                 if not _keep_language_matches(detected_keep_lang, keep_lang):
                     keep_lang_filtered_count += 1
                     logger.info(f'Filtered out: {region.text}')
@@ -3253,14 +3295,7 @@ class MangaTranslator:
 
     @staticmethod
     def _get_context_region_count(region: Any) -> int:
-        lines = getattr(region, 'lines', None)
-        if lines is None:
-            return 1
-
-        try:
-            return max(int(len(lines)), 1)
-        except TypeError:
-            return 1
+        return resolve_effective_region_line_count(region)
 
     def _build_page_context_entries(self, ctx: Context) -> List[dict]:
         entries = []
@@ -3556,16 +3591,21 @@ class MangaTranslator:
                         remaining_mask = ctx.mask.copy()
 
                     block_dispatch_time = 0.0
+                    prev_block_shape = None
 
                     async def _inpaint_block(crop, msk):
-                        nonlocal block_dispatch_time
+                        nonlocal block_dispatch_time, prev_block_shape
                         self._check_cancelled()
+                        block_shape = tuple(crop.shape[:2]) if getattr(crop, 'ndim', 0) >= 2 else None
+                        if prev_block_shape is not None and block_shape != prev_block_shape:
+                            _clear_cuda_per_block_caches(self.device)
                         t0 = time.perf_counter()
                         try:
                             return await dispatch_inpainting(
                                 config.inpainter.inpainter, crop, msk, config.inpainter,
                                 config.inpainter.inpainting_size, self.device, self.verbose)
                         finally:
+                            prev_block_shape = block_shape
                             block_dispatch_time += time.perf_counter() - t0
 
                     # 带画布上限的修复器（lama_large_512px 的 canvas_limit=512）：
@@ -3579,9 +3619,13 @@ class MangaTranslator:
                         size_limit = canvas_cap
 
                     use_canvas_buckets = _should_use_per_block_canvas_buckets(self.device)
-                    result, block_count = await inpaint_regions_per_block(
-                        filled_img, remaining_mask, _inpaint_block, text_regions,
-                        size_limit, use_canvas_buckets=use_canvas_buckets)
+                    try:
+                        result, block_count = await inpaint_regions_per_block(
+                            filled_img, remaining_mask, _inpaint_block, text_regions,
+                            size_limit, use_canvas_buckets=use_canvas_buckets)
+                    finally:
+                        if prev_block_shape is not None:
+                            _clear_cuda_per_block_caches(self.device)
                     # dispatch 含按需下载/加载模型，首次调用会明显偏大，故不称 model time
                     logger.info(
                         f"[Inpainting] Per-block inpainting completed: {block_count} blocks, "
@@ -6003,7 +6047,8 @@ class MangaTranslator:
             return True
             
         # 将所有翻译合并为一个文本进行检测
-        merged_text = ''.join(all_translations)
+        merged_text = ' '.join(all_translations)
+        langid_text = clean_text_for_langid(merged_text) or merged_text
         
         # logger.info(f'Target language check - Merged text preview (first 200 chars): "{merged_text[:200]}"')
         # logger.info(f'Target language check - Total merged text length: {len(merged_text)} characters')
@@ -6011,7 +6056,7 @@ class MangaTranslator:
         
         # 使用py3langid进行语言检测
         try:
-            detected_lang, confidence = langid.classify(merged_text)
+            detected_lang, confidence = langid.classify(langid_text)
             detected_language = ISO_639_1_TO_VALID_LANGUAGES.get(detected_lang, 'UNKNOWN')
             if detected_language != 'UNKNOWN':
                 detected_language = detected_language.upper()

@@ -10,7 +10,7 @@ import numpy as np
 import py3langid as langid
 from shapely.geometry import MultiPoint, Polygon
 
-from .generic import color_difference, fg_bg_compare
+from .generic import clean_text_for_langid, color_difference, fg_bg_compare
 from .log import get_logger
 from .panel import get_panels_from_array
 
@@ -91,6 +91,44 @@ def _translation_plain_text(value: Any) -> str:
     from ..rendering.rich_text import plain_text_of
 
     return plain_text_of(value)
+
+
+_EXPLICIT_BREAK_SPLIT_RE = re.compile(r'\s*(?:\[BR\]|【BR】|<br\s*/?>|\r?\n)\s*', re.IGNORECASE)
+
+
+def count_explicit_break_segments(text: Any) -> int:
+    """Count non-empty segments split by explicit [BR]/<br>/newline markers."""
+    if not text:
+        return 0
+    plain = text if isinstance(text, str) else _translation_plain_text(text)
+    if not plain:
+        return 0
+    return len([seg for seg in _EXPLICIT_BREAK_SPLIT_RE.split(plain) if seg.strip()])
+
+
+def resolve_effective_region_line_count(region: Any) -> int:
+    """Resolve effective line/column count from lines, estimated_line_count, and block-box [BR] markers."""
+    if region is None:
+        return 1
+    lines = region.get('lines') if isinstance(region, dict) else getattr(region, 'lines', None)
+    line_count = 1
+    if lines is not None:
+        try:
+            line_count = max(int(len(lines)), 1)
+        except TypeError:
+            line_count = 1
+    if line_count <= 1:
+        est = region.get('estimated_line_count') if isinstance(region, dict) else getattr(region, 'estimated_line_count', None)
+        if isinstance(est, (int, float)) and int(est) > line_count:
+            line_count = int(est)
+    if line_count <= 1:
+        is_block = region.get('is_block_box', False) if isinstance(region, dict) else getattr(region, 'is_block_box', False)
+        if is_block:
+            translation = region.get('translation', '') if isinstance(region, dict) else getattr(region, 'translation', '')
+            break_segments = count_explicit_break_segments(translation)
+            if break_segments > line_count:
+                line_count = break_segments
+    return max(1, int(line_count))
 
 
 class TextBlock(object):
@@ -226,6 +264,20 @@ class TextBlock(object):
         self.shadow_strength = shadow_strength
         self.shadow_color = shadow_color
         self.shadow_offset = shadow_offset
+
+        # 整块检测器（如 koharu_layout_highres）附带的版面元数据，支持 JSON 往返持久化
+        self.is_block_box: bool = bool(kwargs.get('is_block_box', False))
+        raw_est_lines = kwargs.get('estimated_line_count')
+        if (
+            isinstance(raw_est_lines, (int, float))
+            and not isinstance(raw_est_lines, bool)
+            and int(raw_est_lines) >= 1
+        ):
+            self.estimated_line_count: Optional[int] = int(raw_est_lines)
+        else:
+            self.estimated_line_count = None
+        raw_detected_dir = _normalize_direction_token(kwargs.get('detected_direction'))
+        self.detected_direction: Optional[str] = raw_detected_dir if raw_detected_dir in ('h', 'v') else None
 
         # 可选：从 JSON 读取的渲染中心（优先于 lines 自动计算中心）
         center_override = kwargs.get('center', None)
@@ -471,6 +523,16 @@ class TextBlock(object):
 
             if not is_redundant_plain_document(self.translation_rich, self.translation):
                 result['translation_rich'] = self.translation_rich
+        if getattr(self, 'is_block_box', False):
+            result['is_block_box'] = True
+            result['estimated_line_count'] = resolve_effective_region_line_count(self)
+        else:
+            est_lines = getattr(self, 'estimated_line_count', None)
+            if isinstance(est_lines, (int, float)) and not isinstance(est_lines, bool) and int(est_lines) >= 1:
+                result['estimated_line_count'] = int(est_lines)
+        detected_dir = _normalize_direction_token(getattr(self, 'detected_direction', None))
+        if detected_dir in ('h', 'v'):
+            result['detected_direction'] = detected_dir
         result.update(render_box_extra)
         return result
 
@@ -538,7 +600,8 @@ class TextBlock(object):
     @property
     def source_lang(self):
         if not self._source_lang:
-            self._source_lang = langid.classify(self.text)[0]
+            cleaned = clean_text_for_langid(self.text)
+            self._source_lang = langid.classify(cleaned or self.text)[0]
         return self._source_lang
 
     def get_translation_for_rendering(self):
@@ -645,11 +708,7 @@ class TextBlock(object):
         """Render alignment(/gravity) determined through used language."""
         if self._alignment in ('left', 'center', 'right'):
             return self._alignment
-        effective_line_count = len(self.lines)
-        if effective_line_count <= 1:
-            est_lines = getattr(self, 'estimated_line_count', None)
-            if isinstance(est_lines, (int, float)) and int(est_lines) > effective_line_count:
-                effective_line_count = int(est_lines)
+        effective_line_count = resolve_effective_region_line_count(self)
         if effective_line_count == 1:
             return 'center'
 

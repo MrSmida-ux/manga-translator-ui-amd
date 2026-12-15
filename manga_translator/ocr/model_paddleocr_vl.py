@@ -415,7 +415,7 @@ class ModelPaddleOCRVL(OfflineOCR):
                 return
 
             text_height = 48
-            region_resized = textline.get_transformed_region(image, direction, text_height)
+            region_resized = self._get_48px_color_region(image, textline, direction, text_height)
             new_w = region_resized.shape[1]
 
             canvas_w = self._get_ocr_canvas_width([new_w], base_align=4)
@@ -468,12 +468,26 @@ class ModelPaddleOCRVL(OfflineOCR):
                         bg(int(c_fg[1] * 255))
                         bb(int(c_fg[2] * 255))
 
-                textline.fg_r = min(max(int(fr()), 0), 255)
-                textline.fg_g = min(max(int(fg()), 0), 255)
-                textline.fg_b = min(max(int(fb()), 0), 255)
-                textline.bg_r = min(max(int(br()), 0), 255)
-                textline.bg_g = min(max(int(bg()), 0), 255)
-                textline.bg_b = min(max(int(bb()), 0), 255)
+                if fr.count == 0 and br.count == 0:
+                    textline.fg_r = textline.fg_g = textline.fg_b = 0
+                    textline.bg_r = textline.bg_g = textline.bg_b = 255
+                    return
+
+                fg_rgb, bg_rgb = self._sanitize_48px_colors(
+                    region_resized,
+                    (
+                        min(max(int(fr()), 0), 255),
+                        min(max(int(fg()), 0), 255),
+                        min(max(int(fb()), 0), 255),
+                    ),
+                    (
+                        min(max(int(br()), 0), 255),
+                        min(max(int(bg()), 0), 255),
+                        min(max(int(bb()), 0), 255),
+                    ),
+                )
+                textline.fg_r, textline.fg_g, textline.fg_b = fg_rgb
+                textline.bg_r, textline.bg_g, textline.bg_b = bg_rgb
             else:
                 # 如果推理失败，设置默认颜色
                 textline.fg_r = textline.fg_g = textline.fg_b = 0

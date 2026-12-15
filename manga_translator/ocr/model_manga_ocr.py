@@ -244,7 +244,12 @@ class ModelMangaOCR(OfflineOCR):
         use_model_bubble_filter = bool(getattr(config, 'use_model_bubble_filter', False))
 
         quadrilaterals = list(self._generate_text_direction(textlines))
-        region_imgs = [q.get_transformed_region(image, d, text_height) for q, d in quadrilaterals]
+        region_imgs = [
+            self._get_48px_color_region(image, q, d, text_height)
+            if isinstance(q, Quadrilateral)
+            else q.get_transformed_region(image, d, text_height)
+            for q, d in quadrilaterals
+        ]
 
         perm = range(len(region_imgs))
         is_quadrilaterals = False
@@ -374,12 +379,23 @@ class ModelMangaOCR(OfflineOCR):
                         br(int(c_fg[0] * 255))
                         bg(int(c_fg[1] * 255))
                         bb(int(c_fg[2] * 255))
-                fr = min(max(int(fr()), 0), 255)
-                fg = min(max(int(fg()), 0), 255)
-                fb = min(max(int(fb()), 0), 255)
-                br = min(max(int(br()), 0), 255)
-                bg = min(max(int(bg()), 0), 255)
-                bb = min(max(int(bb()), 0), 255)
+                if fr.count == 0 and br.count == 0:
+                    fr, fg, fb = 0, 0, 0
+                    br, bg, bb = 255, 255, 255
+                else:
+                    (fr, fg, fb), (br, bg, bb) = self._sanitize_48px_colors(
+                        valid_region_imgs[i],
+                        (
+                            min(max(int(fr()), 0), 255),
+                            min(max(int(fg()), 0), 255),
+                            min(max(int(fb()), 0), 255),
+                        ),
+                        (
+                            min(max(int(br()), 0), 255),
+                            min(max(int(bg()), 0), 255),
+                            min(max(int(bb()), 0), 255),
+                        ),
+                    )
                 cur_region = quadrilaterals[valid_indices[i]][0]
                 if isinstance(cur_region, Quadrilateral):
                     cur_region.prob = prob
