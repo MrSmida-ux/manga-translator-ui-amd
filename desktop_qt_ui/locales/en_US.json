@@ -584,7 +584,6 @@
   "Start Upscaling": "Start Upscaling",
   "Generate Original Text Template": "Generate Original Text Template",
   "Start JSON Translation": "Start JSON Translation",
-  "Open Directory": "Open Directory",
   "Find": "Find",
   "Replace with": "Replace with",
   "Replace All": "Replace All",
@@ -620,7 +619,6 @@
   "Symbol: Beamed sixteenth notes": "Beamed sixteenth notes",
   "Symbol: Black square": "Black square",
   "Symbol: Full-width space": "Full-width space",
-
   "Back": "Back",
   "Export Image": "Export Image",
   "Export current rendered image": "Export current rendered image",
@@ -1184,7 +1182,7 @@
   "desc_translator_use_custom_api_params": "Match a parameter preset by the current model and fall back to General; each API module reads only common and its own section. Applies to translation, AI OCR, AI rendering, and AI colorization.",
   "desc_use_custom_api_params": "Match a parameter preset by the current model and fall back to General; each API module reads only common and its own section. Applies to translation, AI OCR, AI rendering, and AI colorization.",
   "desc_inpainter_inpainter": "Image inpainting algorithm. lama_large has best quality (recommended); lama_large_512px uses the same weights with a 512px inference canvas cap, saving VRAM and running faster at a slight cost in detail on very large bubbles; lama_mpe is fast; flux2-klein uses FLUX.2 Klein 4B with higher quality but significantly higher VRAM and speed requirements; blur is frosted glass Gaussian blur; default uses AOT.",
-  "desc_mask_dilation_offset": "Mask dilation offset (default 70). Controls text erasure area expansion, larger values erase wider areas.",
+  "desc_mask_dilation_offset": "Mask dilation offset (default 70). Controls text erasure area expansion; larger values erase wider areas. When using koharu_layout_highres (whose raw text mask already provides fuller coverage) or low-resolution images, 10–20 is usually sufficient.",
   "desc_inpainter_blur_radius": "Frosted glass blur radius (pixels). Set to 0 to auto-calculate (~20-40 px); set > 0 to specify manually (recommended 15-60, converted to odd kernel). Smaller values keep the background sharper, larger values make it hazier.",
   "desc_ocr_limit_mask_dilation_to_bubble_mask": "Limit mask dilation to within bubble area, preventing bubble borders from being accidentally erased.",
   "desc_ocr_use_model_bubble_repair_intersection": "Intersect model bubble area with repair mask for precise repair range control.",
@@ -1537,5 +1535,6 @@
   "api_test_error_remote_image": "Failed to download the generated image: HTTP {status}",
   "api_test_error_sakura_base": "Please configure SAKURA_API_BASE first.",
   "api_test_error_unsupported": "This translator does not support API testing.",
-  "Clear Selected": "Clear Selected"
+  "Clear Selected": "Clear Selected",
+  "Search fonts…": "Search fonts…"
 }
