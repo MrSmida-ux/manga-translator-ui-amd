@@ -138,6 +138,8 @@ class EditorToolbar(CardWidget):
 
     save_requested = pyqtSignal()
     export_requested = pyqtSignal()
+    resume_current_page_requested = pyqtSignal()
+    resume_all_detected_requested = pyqtSignal()
     undo_requested = pyqtSignal()
     redo_requested = pyqtSignal()
     zoom_in_requested = pyqtSignal()
@@ -182,6 +184,9 @@ class EditorToolbar(CardWidget):
         self._can_undo = False
         self._can_redo = False
         self._export_enabled = True
+        self._has_current_image = False
+        self._detected_pages_count = 0
+        self._is_translating = False
         self._last_selection_count = 0
         self._snap_enabled = bool(snap_enabled)
         self._center_scale_enabled = bool(center_scale_enabled)
@@ -195,6 +200,7 @@ class EditorToolbar(CardWidget):
         self.main_menu: RoundMenu | None = None
         self.display_menu: RoundMenu | None = None
         self.arrange_menu: RoundMenu | None = None
+        self.resume_menu: RoundMenu | None = None
         self._init_ui()
         self._connect_signals()
 
@@ -202,6 +208,11 @@ class EditorToolbar(CardWidget):
         """翻译辅助方法"""
         if self.i18n:
             return self.i18n.translate(key, **kwargs)
+        if kwargs:
+            try:
+                return key.format(**kwargs)
+            except (KeyError, ValueError, IndexError):
+                return key
         return key
 
     def _init_ui(self):
@@ -262,6 +273,11 @@ class EditorToolbar(CardWidget):
         self.export_button.clicked.connect(self.export_requested)
         layout.addWidget(self.export_button)
 
+        self.resume_translate_button = DropDownPushButton()
+        self.resume_translate_button.setIcon(FIF.PLAY)
+        self.resume_translate_button.setText(self._t("Resume Translation"))
+        layout.addWidget(self.resume_translate_button)
+
         self._build_menus()
 
         layout.addWidget(self._create_separator())
@@ -298,8 +314,8 @@ class EditorToolbar(CardWidget):
     # ------------------------------------------------------------------
 
     def _build_menus(self):
-        """构建三个独立的单级下拉菜单。语言切换时整体重建，状态从字段恢复。"""
-        old_menus = [self.main_menu, self.display_menu, self.arrange_menu]
+        """构建独立的单级下拉菜单。语言切换时整体重建，状态从字段恢复。"""
+        old_menus = [self.main_menu, self.display_menu, self.arrange_menu, self.resume_menu]
         # Popup 菜单必须以真正的顶层窗口作为 QWidget 父级。若把工具栏
         # （位于 FluentWindow 的 QStackedWidget 内）作为父级，Windows Qt
         # 会尝试激活该堆叠容器的 QWidgetWindow，并记录“must be a top
@@ -546,6 +562,33 @@ class EditorToolbar(CardWidget):
 
         self.arrange_menu = arrange_menu
         self.arrange_button.setMenu(arrange_menu)
+
+        # --- 继续翻译菜单：基于已有框一键翻译当前页 / 全部已检测页 ---
+        resume_menu = RoundMenu(parent=menu_parent)
+        self.resume_current_action = Action(
+            FIF.PLAY,
+            self._t("Translate Current Page from Boxes"),
+        )
+        self.resume_current_action.triggered.connect(
+            self.resume_current_page_requested
+        )
+        resume_menu.addAction(self.resume_current_action)
+
+        self.resume_all_detected_action = Action(
+            FIF.SYNC,
+            self._t(
+                "Translate All Detected Pages ({count})",
+                count=self._detected_pages_count,
+            ),
+        )
+        self.resume_all_detected_action.triggered.connect(
+            self.resume_all_detected_requested
+        )
+        resume_menu.addAction(self.resume_all_detected_action)
+
+        self.resume_menu = resume_menu
+        self.resume_translate_button.setMenu(resume_menu)
+        self._apply_resume_translate_state()
 
         for old in old_menus:
             if old is not None:
@@ -850,6 +893,46 @@ class EditorToolbar(CardWidget):
         self._export_enabled = bool(enabled)
         self.save_button.setEnabled(self._export_enabled)
         self.export_button.setEnabled(self._export_enabled)
+
+    def update_resume_translate_state(
+        self,
+        *,
+        has_current_image: bool,
+        detected_count: int,
+        is_translating: bool,
+    ):
+        """同步工具栏「继续翻译」按钮和下拉项的可用状态与计数。"""
+        self._has_current_image = bool(has_current_image)
+        self._detected_pages_count = max(0, int(detected_count))
+        self._is_translating = bool(is_translating)
+        self._apply_resume_translate_state()
+        self._sync_content_width()
+
+    def _apply_resume_translate_state(self):
+        if not hasattr(self, "resume_translate_button"):
+            return
+        if hasattr(self, "resume_current_action"):
+            self.resume_current_action.setEnabled(
+                self._has_current_image and not self._is_translating
+            )
+        if hasattr(self, "resume_all_detected_action"):
+            self.resume_all_detected_action.setText(
+                self._t(
+                    "Translate All Detected Pages ({count})",
+                    count=self._detected_pages_count,
+                )
+            )
+            self.resume_all_detected_action.setEnabled(
+                self._detected_pages_count > 0 and not self._is_translating
+            )
+        if self._is_translating:
+            self.resume_translate_button.setText(self._t("Translating..."))
+            self.resume_translate_button.setEnabled(False)
+        else:
+            self.resume_translate_button.setText(self._t("Resume Translation"))
+            self.resume_translate_button.setEnabled(
+                self._has_current_image or self._detected_pages_count > 0
+            )
 
     def refresh_ui_texts(self):
         """刷新所有UI文本（用于语言切换）。菜单整体重建，状态从字段恢复。"""

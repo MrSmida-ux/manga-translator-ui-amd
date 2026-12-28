@@ -155,7 +155,9 @@ The 32 parameters of this tab are mainly explained in [Typesetting and Rendering
 | --- | --- | --- | --- |
 | `render.renderer` | Renderer | 渲染器 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.font_family` | Font | 字体 | [Page](../desktop/settings/typesetting-and-rendering.md) |
+| `render.outside_bubble_font_family` | Outside-Bubble Font | 框外文字字体 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.disable_system_fonts` | Disable System Fonts | 禁止使用系统字体库 | [Page](../desktop/settings/typesetting-and-rendering.md) |
+| `render.display_font_filename` | Display Fonts by Filename | 字体按文件名显示 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.ai_renderer_prompt_path` | AI Renderer Prompt | AI 渲染提示词 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.ai_renderer_concurrency` | AI Renderer Concurrency | AI 渲染并发数 | [Page](../desktop/settings/typesetting-and-rendering.md) |
 | `render.alignment` | Alignment | 对齐方式 | [Page](../desktop/settings/typesetting-and-rendering.md) |

@@ -459,6 +459,22 @@ Older versions grouped the interface into broad settings tabs. In the current de
   - The list combines fonts installed in the operating system with font files from the project `fonts` directory
   - Click `Open Directory` beside the selector to open the project font directory
   - Add a `.ttf`, `.otf`, or `.ttc` file there, then reopen the dropdown to refresh the list; no restart is required
+  - Dropdown search matches both internal font names and custom filenames from the project `fonts` directory
+
+- **`Outside-Bubble Font` (`outside_bubble_font_family`)**: optional font automatically applied to text regions detected outside speech bubbles (`< 30%` overlap with the bubble mask), while dialogue inside bubbles keeps the main `font_family`.
+  - Current UI location: `Settings` -> `Typesetting` -> `Outside-Bubble Font`
+  - Works with all detectors by reusing the detector's native bubble mask or the built-in bubble detector
+  - Default: empty (follows the main font); click `Reset` beside the selector to clear
+  - Written to each region's `font_family` so it can be fine-tuned per box in the editor without overwriting existing explicit fonts
+
+- **`Disable System Fonts` (`disable_system_fonts`)**: when enabled, font dropdowns only list fonts from the project `fonts` directory and exclude operating-system fonts.
+  - Current UI location: `Settings` -> `Typesetting` -> `Disable System Fonts`
+  - Default: `false`
+
+- **`Display Fonts by Filename` (`display_font_filename`)**: when enabled, fonts from the `fonts` directory are displayed and sorted by their custom filenames (without extension) in font dropdowns, while system fonts keep their font names.
+  - Current UI location: `Settings` -> `Typesetting` -> `Display Fonts by Filename`
+  - Default: `false`
+  - Saved `font_family` values, rendering, and editable PSD export remain unchanged
 
 - **`Disable Font Border` (`disable_font_border`)**: disable text border / stroke.
   - Current UI location: `Settings` -> `Typesetting` -> `Disable Font Border`
@@ -547,6 +563,12 @@ Older versions grouped the interface into broad settings tabs. In the current de
 - **`Don't Expand Box on Auto Enlarge` (`strict_smart_scaling`)**: strict smart-scaling mode for AI line breaks.
   - Current UI location: `Settings` -> `Typesetting` -> `Don't Expand Box on Auto Enlarge`
   - Keeps the original text-box size unchanged and only shrinks the font to fit
+
+- **`Page Font Size Consistency` (`page_font_consistency`)**: unify dialogue font sizes around a page-level baseline (off by default).
+  - Current UI location: `Settings` -> `Typesetting` -> `Page Font Size Consistency`
+  - Prevents short translations from blowing up and avoids oval-bubble over-shrinking via per-line bubble distance-field checks
+  - Preserves oversized titles, in-bubble SFX, and small free-text notes, aligns conjoined bubbles, keeps text strictly inside bubble boundaries, and makes a best-effort pass to avoid cross-region overlaps and out-of-bounds text (shrinking down to 1px when possible; extreme overlapping anchors may still overlap if no smaller font separates them)
+  - Works with any detector (reusing the bubble mask cache) while leaving editor authored sizes (`skip_font_scaling`) and fixed `render.font_size` untouched
 
 - **`Enable Direct Paste Mode` (`enable_template_alignment`)**: enable direct paste mode for `Replace Translation`.
   - Current UI location: `Settings` -> `Mode Specific` -> `Replace Translation` -> `Enable Direct Paste Mode`
@@ -704,6 +726,12 @@ Older versions grouped the interface into broad settings tabs. In the current de
 - **`Secondary OCR` (`secondary_ocr`)**: the second OCR model used when hybrid OCR is enabled.
   - Current UI location: `Settings` -> `OCR` -> `Secondary OCR`
   - For Japanese manga, if the primary OCR is `48px`, `mocr` is a good secondary OCR
+
+- **`Text Color Estimation` (`text_color_mode`)**: choose how foreground text and outline colors are estimated (default: `image`).
+  - Current UI location: `Settings` -> `OCR` -> `Advanced` -> `Text Color Estimation`
+  - `image` (`Image Analysis (Recommended)`): estimates foreground and outline colors directly from the original image pixels with zero extra model downloads, zero VRAM overhead, and fast CPU execution; applies to all OCR engines (including `32px`/`48px`/`48px_ctc`, overriding their native colors) and removes the `48px` color-model dependency from `hayai_ocr`, `paddleocr_vl`, `paddleocr`, `mocr`, `openai_ocr`, and `gemini_ocr`
+  - `48px` (`48px Model (Legacy)`): runs the standalone 48px neural color estimator (reusing `models/ocr/ocr_ar_48px.ckpt`); automatically skips duplicate inference when the OCR engine already produces native 48px/32px colors
+  - Explicit `render.font_color` overrides the corresponding color (setting both foreground and background skips estimation)
 
 - **`Minimum Text Length` (`min_text_length`)**: minimum text length; shorter text is filtered out.
   - Current UI location: `Settings` -> `OCR` -> `Minimum Text Length`

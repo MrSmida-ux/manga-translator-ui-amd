@@ -477,3 +477,27 @@ def test_create_prompt_page_double_click_applies_without_exception():
         sys.excepthook = orig_hook
         page.close()
         _flush_deferred_deletes(app)
+
+
+def test_round_menu_recreation_under_gc_keeps_shared_fusion_style():
+    """Regression: unpatched RoundMenu freed temporary fusion QStyle causing 0xC0000005."""
+    from qfluentwidgets import RoundMenu
+    import qfluentwidgets.components.widgets.menu as menu_mod
+
+    app = _ensure_app()
+    install_qfluentwidgets_safety_patches()
+
+    shared_fusion = menu_mod.QStyleFactory.create("fusion")
+    assert shared_fusion is not None
+    assert shared_fusion.parent() is app
+
+    host = QWidget()
+    try:
+        for _ in range(10):
+            menu = RoundMenu(parent=host)
+            menu.deleteLater()
+            del menu
+            _flush_deferred_deletes(app)
+    finally:
+        host.close()
+        _flush_deferred_deletes(app)

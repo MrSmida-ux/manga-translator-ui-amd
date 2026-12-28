@@ -7,6 +7,7 @@ from theme_registry import VALID_THEME_PREFERENCES as REGISTERED_THEME_PREFERENC
 from theme_registry import VALID_THEMES as REGISTERED_THEMES
 
 VALID_LAYOUT_MODES = {"smart_scaling", "strict", "balloon_fill"}
+VALID_TEXT_COLOR_MODES = {"image", "48px"}
 
 
 class TranslatorSettings(BaseModel):
@@ -28,6 +29,7 @@ class OcrSettings(BaseModel):
     ocr: str = "48px"
     use_hybrid_ocr: bool = True
     secondary_ocr: str = "mocr"
+    text_color_mode: str = "image"
     min_text_length: int = 0
     ignore_bubble: float = 0.0
     use_model_bubble_filter: bool = False
@@ -54,6 +56,15 @@ class OcrSettings(BaseModel):
             if normalized.get(field_name) == "hayai_ocr_v2":
                 normalized[field_name] = "hayai_ocr"
         return normalized
+
+    @model_validator(mode="after")
+    def _validate_text_color_mode(self):
+        if self.text_color_mode not in VALID_TEXT_COLOR_MODES:
+            raise ValueError(
+                f"Invalid ocr.text_color_mode: {self.text_color_mode!r}. "
+                f"Supported values: {', '.join(sorted(VALID_TEXT_COLOR_MODES))}"
+            )
+        return self
 
 
 class DetectorSettings(BaseModel):
@@ -97,7 +108,9 @@ class RenderSettings(BaseModel):
     uppercase: bool = False
     lowercase: bool = False
     font_family: str = ""
+    outside_bubble_font_family: str = ""
     disable_system_fonts: bool = False
+    display_font_filename: bool = False
     no_hyphenation: bool = False
     bubble_layout_english: bool = False
     font_color: Optional[str] = None
@@ -107,6 +120,7 @@ class RenderSettings(BaseModel):
     rtl: bool = True
     layout_mode: str = "smart_scaling"
     balloon_fill_mask_layout: bool = False
+    page_font_consistency: bool = False
     max_font_size: int = 0
     font_scale_ratio: float = 1.0
     center_text_in_bubble: bool = False
@@ -172,6 +186,8 @@ class CliSettings(BaseModel):
     colorize_only: bool = False
     upscale_only: bool = False  # 仅超分模式
     inpaint_only: bool = False  # 仅输出修复图片模式
+    detect_only: bool = False  # 仅检测文本框模式（输出检测框 JSON 供人工修正）
+    translate_from_boxes: bool = False  # 基于已有 JSON 文本框续跑（跳过检测）
     save_to_source_dir: bool = (
         False  # 输出到原图目录的 manga_translator_work/result 子目录
     )

@@ -83,12 +83,6 @@ def _fluent_surface(alpha: int = 242) -> QColor:
     return color
 
 
-def _fluent_neutral(alpha: int = 190) -> QColor:
-    color = QColor(255, 255, 255) if isDarkTheme() else QColor(31, 31, 31)
-    color.setAlpha(_clamp_alpha(alpha))
-    return color
-
-
 def _shadow_color(alpha: int = 130) -> QColor:
     return QColor(0, 0, 0, _clamp_alpha(alpha))
 
@@ -696,15 +690,17 @@ class RegionTextItem(QGraphicsItemGroup):
             painter.drawPolygon(poly)
         else:
             lod = self._lod()
-            painter.setPen(
-                _editor_pen(_shadow_color(105), 3.0 / lod, Qt.PenStyle.DashLine)
-            )
             painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+            # 白色底衬 + 主题色虚线：白底气泡看彩色虚线，黑底气泡与暗部看白色底衬，避免浅色主题下黑框叠黑底隐身
+            painter.setPen(
+                _editor_pen(
+                    QColor(255, 255, 255, 225), 3.0 / lod, Qt.PenStyle.SolidLine
+                )
+            )
             painter.drawPolygon(poly)
             painter.setPen(
-                _editor_pen(_fluent_neutral(180), 1.25 / lod, Qt.PenStyle.DashLine)
+                _editor_pen(_fluent_accent(225), 1.5 / lod, Qt.PenStyle.DashLine)
             )
-            painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
             painter.drawPolygon(poly)
 
     def _draw_white_handles(self, painter):

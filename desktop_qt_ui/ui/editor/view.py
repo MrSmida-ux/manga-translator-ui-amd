@@ -232,6 +232,7 @@ class EditorView(QWidget):
         # --- 应用编辑器样式（与主页统一） ---
         self._apply_editor_style()
         self._apply_initial_splitter_sizes()
+        self._sync_resume_translate_toolbar_state()
 
     def _t(self, key: str, **kwargs) -> str:
         """翻译辅助方法"""
@@ -566,6 +567,138 @@ class EditorView(QWidget):
             self.rich_text_editor.flush_pending_changes()
         return self.controller.export_image()
 
+    def _collect_detected_page_paths(self) -> list[str]:
+        """收集编辑器文件列表中处于「已检测」状态的原图路径（保持顺序去重）。"""
+        import os
+        from services.file_list_data_service import canonical_path_key
+
+        targets: list[str] = []
+        seen: set[str] = set()
+        file_model = getattr(self.logic, "file_model", None)
+        for item in getattr(file_model, "files", ()) or ():
+            if not getattr(item, "detect_only", False) or not getattr(item, "path", None):
+                continue
+            norm = os.path.abspath(os.path.normpath(item.path))
+            key = canonical_path_key(norm)
+            if key not in seen:
+                seen.add(key)
+                targets.append(norm)
+
+        current_path = self.model.get_source_image_path() if self.model is not None else None
+        if current_path and hasattr(self.model, "is_detect_only") and self.model.is_detect_only():
+            norm = os.path.abspath(os.path.normpath(current_path))
+            key = canonical_path_key(norm)
+            if key not in seen:
+                seen.add(key)
+                targets.append(norm)
+        return targets
+
+    def _collect_editor_folder_map(self, file_paths: list[str]) -> dict[str, str]:
+        """复用编辑器源目录信息，保持输出子目录结构与主页一致（未命中项留空以便回退主页目录映射）。"""
+        import os
+
+        source_folders = list((getattr(self.logic, "_source_folders", None) or {}).values())
+        folder_map: dict[str, str] = {}
+        for path in file_paths:
+            norm_path = os.path.abspath(os.path.normpath(path))
+            for folder in source_folders:
+                if self.logic._path_is_within(norm_path, folder):
+                    folder_map[norm_path] = folder
+                    break
+        return folder_map
+
+    def _sync_resume_translate_toolbar_state(self, *_args):
+        """同步工具栏「继续翻译」入口状态。"""
+        if self.toolbar is None:
+            return
+        current_path = self.model.get_source_image_path() if self.model is not None else None
+        detected_count = len(self._collect_detected_page_paths())
+        state_manager = getattr(self.app_logic, "state_manager", None)
+        is_translating = bool(state_manager.is_translating()) if state_manager is not None else False
+        if not is_translating and getattr(self, "_was_resume_translating", False):
+            document_service = getattr(self.controller, "document_service", None)
+            if document_service is not None and hasattr(document_service, "clear_pending_reload"):
+                document_service.clear_pending_reload()
+        self._was_resume_translating = is_translating
+        self.toolbar.update_resume_translate_state(
+            has_current_image=bool(current_path),
+            detected_count=detected_count,
+            is_translating=is_translating,
+        )
+
+    def _ensure_current_editor_saved_before_resume(self, *, force_save_if_missing_json: bool = False) -> bool:
+        """继续翻译前将编辑器未保存的修框结果同步落盘。"""
+        from manga_translator.utils.path_manager import find_json_path
+
+        source_path = self.model.get_source_image_path() if self.model is not None else None
+        if not source_path:
+            return True
+        export_service = getattr(self.controller, "export_service", None)
+        is_dirty = bool(export_service.has_unsaved_changes()) if export_service is not None else False
+        missing_json = force_save_if_missing_json and not find_json_path(source_path)
+        if is_dirty or missing_json:
+            return bool(self.save_editor_state())
+        return True
+
+    def _on_resume_current_page_requested(self):
+        """在编辑器内直接对当前页执行「基于已有框翻译」。"""
+        import os
+        from manga_translator.workflow_stages import WorkflowMode
+
+        source_path = self.model.get_source_image_path() if self.model is not None else None
+        if not source_path:
+            return
+        regions = self.model.get_regions() or []
+        if not regions:
+            toast_manager = self.controller.get_toast_manager()
+            if toast_manager is not None:
+                toast_manager.show_info(
+                    self._t("No text boxes on current page. Please run detection or add text boxes first."),
+                    3000,
+                )
+            return
+        if not self._ensure_current_editor_saved_before_resume(force_save_if_missing_json=True):
+            return
+        target = os.path.abspath(os.path.normpath(source_path))
+        started = self.app_logic.start_workflow_task_for_files(
+            [target],
+            WorkflowMode.TRANSLATE_FROM_BOXES,
+            origin="editor",
+            folder_map=self._collect_editor_folder_map([target]),
+            force_overwrite=True,
+        )
+        if started:
+            document_service = getattr(self.controller, "document_service", None)
+            if document_service is not None and hasattr(document_service, "mark_pending_reload"):
+                document_service.mark_pending_reload([target])
+
+    def _on_resume_all_detected_requested(self):
+        """在编辑器内直接对列表里所有「已检测」页执行「基于已有框翻译」。"""
+        from manga_translator.workflow_stages import WorkflowMode
+
+        if not self._ensure_current_editor_saved_before_resume(force_save_if_missing_json=False):
+            return
+        targets = self._collect_detected_page_paths()
+        if not targets:
+            toast_manager = self.controller.get_toast_manager()
+            if toast_manager is not None:
+                toast_manager.show_info(
+                    self._t("No detected pages waiting for translation in the current list."),
+                    3000,
+                )
+            return
+        started = self.app_logic.start_workflow_task_for_files(
+            targets,
+            WorkflowMode.TRANSLATE_FROM_BOXES,
+            origin="editor",
+            folder_map=self._collect_editor_folder_map(targets),
+            force_overwrite=True,
+        )
+        if started:
+            document_service = getattr(self.controller, "document_service", None)
+            if document_service is not None and hasattr(document_service, "mark_pending_reload"):
+                document_service.mark_pending_reload(targets)
+
     def _on_replace_all_clicked(self):
         """在所有译文中执行查找和替换"""
         find_text = self.find_input.text()
@@ -891,6 +1024,8 @@ class EditorView(QWidget):
         for signal, slot in (
             (self.model.regions_changed, self.region_list_view.on_regions_changed),
             (self.model.regions_changed, self._on_regions_changed_for_rich_editor),
+            (self.model.regions_changed, self._sync_resume_translate_toolbar_state),
+            (self.model.display_layers_changed, self._sync_resume_translate_toolbar_state),
             (
                 self.model.brush_size_changed,
                 self.property_panel.on_model_brush_size_changed,
@@ -931,12 +1066,14 @@ class EditorView(QWidget):
             (self.file_list.files_dropped, self.logic.add_files_from_paths),
             (self.logic.file_list_loading, self.file_list.set_loading),
             (self.logic.file_snapshot_changed, self.file_list.set_snapshot),
+            (self.logic.file_snapshot_changed, self._sync_resume_translate_toolbar_state),
             (
                 self.logic.file_item_translated,
                 lambda src, out, jsn: self.file_list.mark_file_translated(
                     src, out, jsn, snapshot=self.logic._snapshot
                 ),
             ),
+            (self.logic.file_item_translated, self._sync_resume_translate_toolbar_state),
             (self.logic.file_list_error, self.file_list.set_error),
         ):
             signal.connect(slot)
@@ -944,6 +1081,14 @@ class EditorView(QWidget):
         for signal, slot in (
             (self.toolbar.save_requested, self.save_editor_state),
             (self.toolbar.export_requested, self.export_image),
+            (
+                self.toolbar.resume_current_page_requested,
+                self._on_resume_current_page_requested,
+            ),
+            (
+                self.toolbar.resume_all_detected_requested,
+                self._on_resume_all_detected_requested,
+            ),
             (self.toolbar.undo_requested, self.controller.undo),
             (self.toolbar.redo_requested, self.controller.redo),
             (self.toolbar.zoom_in_requested, self.graphics_view.zoom_in),
@@ -1001,6 +1146,12 @@ class EditorView(QWidget):
             except Exception:
                 self._omit_trailing_period_state = None
             self.config_service.config_changed.connect(self._on_config_changed)
+        state_manager = getattr(self.app_logic, "state_manager", None)
+        if state_manager is not None and hasattr(state_manager, "is_translating_changed"):
+            state_manager.is_translating_changed.connect(
+                self._sync_resume_translate_toolbar_state,
+                type=Qt.ConnectionType.QueuedConnection,
+            )
 
         for signal, slot in (
             (

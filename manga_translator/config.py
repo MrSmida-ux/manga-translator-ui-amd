@@ -134,6 +134,11 @@ class Ocr(str, Enum):
             return cls.hayai_ocr
         raise ValueError(f"{value} is not a valid {cls.__name__}")
 
+
+class TextColorMode(str, Enum):
+    image = "image"
+    ocr48px = "48px"
+
 class Translator(str, Enum):
     openai = "openai"
     openai_hq = "openai_hq"
@@ -205,6 +210,8 @@ class RenderConfig(BaseModel):
     """Enable bubble-based English typesetting (balloon mask line breaking) and force horizontal rendering."""
     font_family: Optional[str] = None
     """Qt font family, optionally suffixed with ``::style``, used for rendering."""
+    outside_bubble_font_family: Optional[str] = None
+    """Optional Qt font family automatically applied to text regions detected outside speech bubbles."""
     font_color: Optional[str] = None
     """Overwrite the text fg/bg color detected by the OCR model. Use hex string without the "#" such as FFFFFF for a white foreground or FFFFFF:000000 to also have a black background around the text."""
     line_spacing: Optional[float] = None
@@ -219,6 +226,8 @@ class RenderConfig(BaseModel):
     """The layout mode to use for rendering. Options: 'smart_scaling', 'strict', 'balloon_fill'"""
     balloon_fill_mask_layout: bool = False
     """Lay out balloon-fill text against the bubble mask while preserving explicit line breaks."""
+    page_font_consistency: bool = False
+    """Unify dialogue font sizes across a page (Koharu-style page median anchor, per-line bubble fit, conjoined-bubble alignment, and collision guard)."""
     stroke_width: float = 0.07
     """Stroke/border width ratio relative to font size. Default is 0.07 (7%). Set to 0 to disable stroke."""
     enable_template_alignment: bool = False
@@ -453,6 +462,8 @@ class OcrConfig(BaseModel):
     """Enable hybrid OCR mode, using a secondary OCR engine if the primary one fails."""
     secondary_ocr: Ocr = Ocr.ocr48px
     """Secondary OCR to use in hybrid mode."""
+    text_color_mode: TextColorMode = TextColorMode.image
+    """Text color and outline estimation backend: 'image' (pure pixel analysis) or '48px' (48px neural model)."""
 
     @model_validator(mode="before")
     @classmethod

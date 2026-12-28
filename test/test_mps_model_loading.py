@@ -32,7 +32,7 @@ def test_metal_dependency_group_pins_torch_2_15_without_affecting_other_backends
         assert "torch==2.13.0" in groups[backend]
         assert "torchvision==0.28.0" in groups[backend]
 
-    assert any(dep.startswith("torch==2.13.0;") for dep in groups["rocm7.2.1"])
+    assert any(dep.startswith("torch==2.16.0;") for dep in groups["rocm10.2"])
 
 
 def test_ensure_serial_mps_loading_sets_env_only_for_mps(monkeypatch):
@@ -124,11 +124,6 @@ def test_hayai_load_avoids_mps_device_map_and_moves_single_threaded(tmp_path, mo
     monkeypatch.setattr(transformers.AutoModel, "from_pretrained", staticmethod(load_model))
 
     ocr = ModelHayaiOCR.__new__(ModelHayaiOCR)
-
-    async def skip_color_model(_device):
-        pass
-
-    ocr._load_color_model = skip_color_model
     asyncio.run(ocr._load("mps"))
 
     assert calls["env_at_load"] == "1"
@@ -183,11 +178,6 @@ def test_paddleocr_vl_load_avoids_mps_device_map_and_moves_single_threaded(tmp_p
     )
 
     ocr = ModelPaddleOCRVL.__new__(ModelPaddleOCRVL)
-
-    async def skip_color_model(_device):
-        pass
-
-    ocr._load_color_model = skip_color_model
     asyncio.run(ocr._load("mps"))
 
     assert calls["env_at_load"] == "1"

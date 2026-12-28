@@ -26,6 +26,14 @@ repeatedly destroyed and recreated:
    ``BodyLabel``/``CaptionLabel``/``TitleLabel`` and keeping them pinned in
    ``styleSheetManager.widgets``. Replacing the lambda with a bound ``QObject``
    method lets Qt auto-disconnect it upon widget destruction.
+
+4. ``RoundMenu.__initWidgets`` calls ``self.setStyle(QStyleFactory.create("fusion"))``.
+   Because ``QWidget.setStyle`` does not take ownership of the ``QStyle``, the
+   temporary ``QFusionStyle`` is immediately freed by Python, leaving every
+   ``RoundMenu`` / ``CheckableMenu`` with a dangling raw C++ ``QStyle*`` that
+   causes ``0xC0000005`` during menu rebuild / ``deleteLater()`` teardown.
+   Routing ``menu.QStyleFactory.create`` through a single ``QApplication``-owned
+   shared style instance eliminates the UAF.
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ from PyQt6 import sip
 from PyQt6.QtWidgets import QApplication, QStyleFactory, QWidget
 
 _PATCHES_INSTALLED = False
-_SHARED_WINDOWSVISTA_STYLE = None
+_SHARED_STYLES: dict[str, object] = {}
 
 _UPDATE_DYNAMIC_STYLE_MODULES = (
     "qfluentwidgets.common.style_sheet",
@@ -47,15 +55,14 @@ _UPDATE_DYNAMIC_STYLE_MODULES = (
 )
 
 
-def _get_shared_windowsvista_style():
-    """Return a single QApplication-owned windowsvista QStyle instance."""
-    global _SHARED_WINDOWSVISTA_STYLE
-
+def _get_shared_style(key: str):
+    """Return a single QApplication-owned QStyle instance for ``key``."""
     app = QApplication.instance()
     if app is None:
-        return None
+        return QStyleFactory.create(key)
 
-    style = _SHARED_WINDOWSVISTA_STYLE
+    norm_key = str(key).lower()
+    style = _SHARED_STYLES.get(norm_key)
     if style is not None and not sip.isdeleted(style):
         try:
             if style.parent() is app:
@@ -63,11 +70,30 @@ def _get_shared_windowsvista_style():
         except RuntimeError:
             pass
 
-    style = QStyleFactory.create("windowsvista")
+    style = QStyleFactory.create(key)
     if style is not None:
         style.setParent(app)
-        _SHARED_WINDOWSVISTA_STYLE = style
+        _SHARED_STYLES[norm_key] = style
     return style
+
+
+def _get_shared_windowsvista_style():
+    """Return a single QApplication-owned windowsvista QStyle instance."""
+    if QApplication.instance() is None:
+        return None
+    return _get_shared_style("windowsvista")
+
+
+class _SharedStyleFactoryProxy:
+    """Drop-in QStyleFactory shim returning QApplication-owned shared styles."""
+
+    @staticmethod
+    def create(key: str):
+        return _get_shared_style(key)
+
+    @staticmethod
+    def keys():
+        return QStyleFactory.keys()
 
 
 def safe_update_dynamic_style(widget: QWidget) -> None:
@@ -217,6 +243,16 @@ def install_qfluentwidgets_safety_patches() -> None:
 
             FluentLabelBase._mt_on_theme_changed = _mt_on_theme_changed
             FluentLabelBase._init = _safe_label_init
+    except Exception:
+        pass
+
+    # 4. Patch RoundMenu's temporary QStyleFactory.create("fusion") call so
+    #    RoundMenu/CheckableMenu never hold a dangling raw C++ QStyle* pointer.
+    try:
+        import qfluentwidgets.components.widgets.menu as menu_mod
+
+        if hasattr(menu_mod, "QStyleFactory"):
+            menu_mod.QStyleFactory = _SharedStyleFactoryProxy
     except Exception:
         pass
 

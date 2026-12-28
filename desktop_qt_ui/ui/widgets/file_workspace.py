@@ -189,14 +189,19 @@ class _WorkspaceDelegate(QStyledItemDelegate):
                              int(Qt.AlignmentFlag.AlignCenter),
                              metrics.elidedText(title, Qt.TextElideMode.ElideMiddle, rect.width() - 16))
             node = index.data(NODE_ROLE)
-            translated = bool(node and getattr(node, "json_path", None))
-            status = self._t("Translated" if translated else "Untranslated")
+            has_json = bool(node and getattr(node, "json_path", None))
+            detect_only = has_json and bool(getattr(node, "detect_only", False))
             if index.data(KIND_ROLE) != KIND_IMAGE:
                 status = os.path.splitext(title)[1].lstrip(".").upper()
                 status_color = QColor(127, 127, 127)
-            elif translated:
+            elif detect_only:
+                status = self._t("Detected")
+                status_color = QColor("#64B5F6" if isDarkTheme() else "#1A73E8")
+            elif has_json:
+                status = self._t("Translated")
                 status_color = QColor("#6BCB77" if isDarkTheme() else "#0F9D58")
             else:
+                status = self._t("Untranslated")
                 status_color = QColor(127, 127, 127)
             painter.setPen(status_color)
             painter.drawText(QRect(rect.left() + 8, rect.bottom() - 19, rect.width() - 16, 18),
@@ -488,12 +493,21 @@ class FileWorkspace(QWidget):
         self.tree.refresh_empty_state_text()
         self.view.viewport().update()
 
-    def mark_file_translated(self, source_path, output_path=None, json_path=None, *, snapshot=None):
-        """实时将指定源图片标记为已翻译状态并触发缩略图与视图刷新。"""
+    def mark_file_translated(
+        self,
+        source_path,
+        output_path=None,
+        json_path=None,
+        *,
+        detect_only=None,
+        snapshot=None,
+    ):
+        """实时将指定源图片标记为已翻译/已检测状态并触发缩略图与视图刷新。"""
         updated = self.tree.mark_file_translated(
             source_path,
             output_path=output_path,
             json_path=json_path,
+            detect_only=detect_only,
             snapshot=snapshot,
         )
         if updated:

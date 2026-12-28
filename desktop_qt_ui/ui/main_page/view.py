@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import BodyLabel, CaptionLabel, CardWidget, ProgressBar
 
+from manga_translator.workflow_stages import WORKFLOW_SPECS
 from services import get_config_service, get_i18n_manager
 from services.update_service import UpdateChecker, UpdateInfo, launch_update_maintenance
 from ui.main_page import dynamic_settings as main_view_dynamic
@@ -302,6 +303,10 @@ class MainView(QObject):
     @pyqtSlot(dict)
     def set_parameters(self, config: dict):
         main_view_dynamic.set_parameters(self, config)
+        if hasattr(self, "workflow_mode_combo"):
+            self._sync_workflow_mode_from_config()
+        if hasattr(self, "start_button"):
+            self.update_start_button_text()
 
     def _show_setting_description(self, key: str, name: str, description: str):
         """更新右侧描述面板"""
@@ -428,17 +433,7 @@ class MainView(QObject):
             try:
                 self.workflow_mode_combo.clear()
                 self.workflow_mode_combo.addItems(
-                    [
-                        self._t("Normal Translation"),
-                        self._t("Export Translation"),
-                        self._t("Export Original Text"),
-                        self._t("Translate JSON Only"),
-                        self._t("Import Translation and Render"),
-                        self._t("Colorize Only"),
-                        self._t("Upscale Only"),
-                        self._t("Inpaint Only"),
-                        self._t("Replace Translation"),
-                    ]
+                    [self._t(spec.label_key) for spec in WORKFLOW_SPECS]
                 )
                 self.workflow_mode_combo.setCurrentIndex(current_index)
             finally:

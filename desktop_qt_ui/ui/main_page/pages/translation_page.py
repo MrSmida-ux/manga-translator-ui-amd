@@ -20,6 +20,7 @@ from qfluentwidgets import (
     FluentIcon as FIF,
 )
 
+from manga_translator.workflow_stages import WORKFLOW_SPECS
 from ui.widgets.file_workspace import FileWorkspace
 
 
@@ -116,17 +117,9 @@ def create_translation_page(self) -> QWidget:
     self.workflow_mode_label = CaptionLabel(self._t("Translation Workflow Mode:"))
     task_layout.addWidget(self.workflow_mode_label, 2, 0)
     self.workflow_mode_combo = ComboBox()
-    self.workflow_mode_combo.addItems([
-        self._t("Normal Translation"),
-        self._t("Export Translation"),
-        self._t("Export Original Text"),
-        self._t("Translate JSON Only"),
-        self._t("Import Translation and Render"),
-        self._t("Colorize Only"),
-        self._t("Upscale Only"),
-        self._t("Inpaint Only"),
-        self._t("Replace Translation"),
-    ])
+    self.workflow_mode_combo.addItems(
+        [self._t(spec.label_key) for spec in WORKFLOW_SPECS]
+    )
     task_layout.addWidget(self.workflow_mode_combo, 2, 1, 1, 2)
     self.workflow_mode_hint_label = CaptionLabel(
         self._t("Choose translation workflow mode before starting the task.")

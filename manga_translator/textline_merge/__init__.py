@@ -2,7 +2,7 @@ import itertools
 import math
 import unicodedata
 from collections import Counter
-from typing import List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import networkx as nx
 import numpy as np
@@ -156,6 +156,29 @@ def _get_det_label(txtln: Quadrilateral) -> Optional[str]:
             return label
     return None
 
+def _resolve_block_det_label(txtlns: List[Quadrilateral]) -> Optional[str]:
+    """聚合文本块内各检测框的 det_label，供后续排版区分拟声词（onomatopoeia）等类别。"""
+    labels = [_get_det_label(txtln) for txtln in txtlns]
+    non_empty = [lbl for lbl in labels if lbl]
+    if not non_empty:
+        return None
+    unique_labels = set(non_empty)
+    if len(unique_labels) == 1:
+        only_label = next(iter(unique_labels))
+        # 仅当构成该文本块的全部检测框均为 onomatopoeia 时才标为拟声词，避免混入未标正文的块被误判
+        if only_label == 'onomatopoeia' and any(lbl is None for lbl in labels):
+            return None
+        return only_label
+    # 混合标签时按非拟声词面积加权取主标签，避免对话混入 SFX 框后被当作拟声词限制字号
+    area_by_label: Dict[str, float] = {}
+    for txtln, lbl in zip(txtlns, labels):
+        if lbl and lbl != 'onomatopoeia':
+            area_by_label[lbl] = area_by_label.get(lbl, 0.0) + max(float(getattr(txtln, 'area', 0.0) or 0.0), 1.0)
+    if area_by_label:
+        return max(area_by_label.items(), key=lambda kv: kv[1])[0]
+    return None
+
+
 def _build_text_block_from_txtlns(txtlns: List[Quadrilateral], fg_color: Tuple[int, int, int], bg_color: Tuple[int, int, int], config) -> Optional[TextBlock]:
     unique_txtlns = []
     seen_coords = set()
@@ -201,6 +224,7 @@ def _build_text_block_from_txtlns(txtlns: List[Quadrilateral], fg_color: Tuple[i
         if letter_spacing_val is not None:
             letter_spacing = float(letter_spacing_val)
 
+    det_label = _resolve_block_det_label(unique_txtlns)
     return TextBlock(
         lines,
         texts,
@@ -211,7 +235,8 @@ def _build_text_block_from_txtlns(txtlns: List[Quadrilateral], fg_color: Tuple[i
         bg_color=bg_color,
         line_spacing=line_spacing,
         letter_spacing=letter_spacing,
-        default_stroke_width=stroke_width
+        default_stroke_width=stroke_width,
+        det_label=det_label,
     )
 
 def _filter_model_assisted_small_font_payload(txtlns: List[Quadrilateral]) -> List[Quadrilateral]:
@@ -395,8 +420,8 @@ def split_text_region(
         connected_region_indices: Set[int],
         width,
         height,
-        gamma = 0.5,
-        sigma = 2,
+        gamma = 0.8,
+        sigma = 2.5,
         debug = False
     ) -> List[Set[int]]:
 
@@ -485,7 +510,28 @@ def split_text_region(
 #     box = np.array(box)
 #     return box
 
-def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height, debug=False, edge_ratio_threshold=0.0, config=None):
+def merge_bboxes_text_region(
+    bboxes: List[Quadrilateral],
+    width,
+    height,
+    debug=False,
+    edge_ratio_threshold=0.0,
+    config=None,
+    gamma: Optional[float] = None,
+    sigma: Optional[float] = None,
+):
+    ocr_cfg = getattr(config, 'ocr', None) if config is not None else None
+    if gamma is None:
+        cfg_gamma = getattr(ocr_cfg, 'merge_gamma', None) if ocr_cfg is not None else None
+        gamma = 0.8 if cfg_gamma is None else float(cfg_gamma)
+    else:
+        gamma = float(gamma)
+
+    if sigma is None:
+        cfg_sigma = getattr(ocr_cfg, 'merge_sigma', None) if ocr_cfg is not None else None
+        sigma = 2.5 if cfg_sigma is None else float(cfg_sigma)
+    else:
+        sigma = float(sigma)
     # step 0: merge quadrilaterals that belong to the same textline
     # u = 0
     # removed_counter = 0
@@ -557,8 +603,16 @@ def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height, debug=F
     connected_components = list(nx.algorithms.components.connected_components(G))
 
     for node_set in connected_components:
-         split_result = split_text_region(bboxes, node_set, width, height, debug=debug)
-         region_indices.extend(split_result)
+        split_result = split_text_region(
+            bboxes,
+            node_set,
+            width,
+            height,
+            gamma=gamma,
+            sigma=sigma,
+            debug=debug,
+        )
+        region_indices.extend(split_result)
 
     # step 3: return regions
     for node_set in region_indices:
@@ -601,6 +655,78 @@ def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height, debug=F
         # yield overall bbox and sorted indices
         yield txtlns, (fg_r, fg_g, fg_b), (bg_r, bg_g, bg_b)
 
+def _is_cjk_ideograph_or_kana(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x3040 <= code <= 0x30FF  # Hiragana & Katakana
+        or 0x3400 <= code <= 0x4DBF  # CJK Extension A
+        or 0x4E00 <= code <= 0x9FFF  # CJK Unified Ideographs
+    )
+
+
+def _is_single_char_square_cjk_region(region: TextBlock) -> bool:
+    lines = getattr(region, 'lines', None)
+    if lines is None or len(lines) != 1:
+        return False
+    raw_dir = getattr(region, '_direction', 'auto')
+    raw_dir_val = raw_dir.value if hasattr(raw_dir, 'value') else raw_dir
+    if isinstance(raw_dir_val, str) and raw_dir_val.strip().lower() not in ('', 'auto'):
+        return False
+    text_clean = "".join(ch for ch in (getattr(region, 'text', '') or '').strip() if not ch.isspace())
+    if len(text_clean) != 1 or not _is_cjk_ideograph_or_kana(text_clean):
+        return False
+    pts = np.asarray(lines[0], dtype=np.float32).reshape(-1, 2)
+    if pts.shape[0] < 3:
+        return False
+    bw = float(pts[:, 0].max() - pts[:, 0].min())
+    bh = float(pts[:, 1].max() - pts[:, 1].min())
+    if bw <= 0.0 or bh <= 0.0:
+        return False
+    ratio = bh / bw
+    return 0.85 <= ratio <= 1.15
+
+
+def _align_single_char_square_regions_with_page_direction(
+    text_regions: List[TextBlock],
+    config,
+) -> None:
+    """Align near-square single-char CJK boxes with a clearly vertical-majority page."""
+    if len(text_regions) < 3:
+        return
+    render_cfg = getattr(config, 'render', None) if config is not None else None
+    forced_dir = getattr(render_cfg, 'direction', 'auto') if render_cfg is not None else 'auto'
+    forced_dir_val = forced_dir.value if hasattr(forced_dir, 'value') else forced_dir
+    if isinstance(forced_dir_val, str) and forced_dir_val.strip().lower() not in ('', 'auto'):
+        return
+
+    candidates: List[TextBlock] = []
+    v_count = 0
+    h_count = 0
+    for region in text_regions:
+        if _is_single_char_square_cjk_region(region):
+            if region.direction == 'h':
+                candidates.append(region)
+            continue
+        rdir = region.direction
+        if rdir == 'v':
+            v_count += 1
+        elif rdir == 'h':
+            h_count += 1
+
+    if not candidates:
+        return
+    total_decided = v_count + h_count
+    if v_count < 2 or total_decided == 0 or (v_count / total_decided) < 0.75:
+        return
+
+    for region in candidates:
+        region.detected_direction = 'v'
+        logger.debug(
+            f"[Direction Align] Single-char square region '{(region.text or '').strip()}' "
+            f"aligned h -> v (page v={v_count}, h={h_count})"
+        )
+
+
 async def dispatch(
     textlines: List[Quadrilateral],
     width: int,
@@ -611,9 +737,12 @@ async def dispatch(
 ) -> List[TextBlock]:
     # 启用调试模式 (临时)
     debug = verbose
-    # 获取边缘距离比例阈值
-    edge_ratio_threshold = getattr(config.ocr, 'merge_edge_ratio_threshold', 0.0)
-    enable_model_assisted_merge = bool(getattr(config.ocr, 'merge_special_require_full_wrap', True))
+    ocr_cfg = getattr(config, 'ocr', None) if config is not None else None
+    # 获取合并容忍度与边缘距离比例阈值
+    merge_gamma = getattr(ocr_cfg, 'merge_gamma', None) if ocr_cfg is not None else None
+    merge_sigma = getattr(ocr_cfg, 'merge_sigma', None) if ocr_cfg is not None else None
+    edge_ratio_threshold = getattr(ocr_cfg, 'merge_edge_ratio_threshold', 0.0) if ocr_cfg is not None else 0.0
+    enable_model_assisted_merge = bool(getattr(ocr_cfg, 'merge_special_require_full_wrap', True)) if ocr_cfg is not None else True
     text_regions: List[TextBlock] = []
     main_textlines = list(textlines)
     auxiliary_other_textlines = list(model_assisted_other_textlines or [])
@@ -730,6 +859,13 @@ async def dispatch(
             )
             if region is not None:
                 region.is_block_box = True
+                subs = getattr(txtln, 'sub_textlines', None) or []
+                if len(subs) >= 2:
+                    region.sub_lines = [
+                        np.asarray(sq.pts, dtype=np.float64).tolist()
+                        for sq in subs
+                        if getattr(sq, 'pts', None) is not None
+                    ]
                 detected_dir = getattr(txtln, 'detected_direction', None)
                 if detected_dir in ('h', 'v'):
                     region.detected_direction = detected_dir
@@ -749,10 +885,13 @@ async def dispatch(
             height,
             debug=debug,
             edge_ratio_threshold=edge_ratio_threshold,
-            config=config
+            config=config,
+            gamma=merge_gamma,
+            sigma=merge_sigma,
         ):
             region = _build_text_block_from_txtlns(list(txtlns), fg_color, bg_color, config)
             if region is not None:
                 text_regions.append(region)
 
+    _align_single_char_square_regions_with_page_direction(text_regions, config)
     return text_regions
