@@ -69,3 +69,20 @@
     假 translator 流程在自定义目录 + 顺序匹配下仍能对齐并渲染。
 - 未验证：未在真实漫画页与完整模型环境中跑全链路；顺序匹配只按文件名自然排序，
   不读取文件内容判断配对是否正确。
+
+## 2026-12-29 追加：remake 式叠图（不擦原文）设置
+- 新增 `render.replace_paste_skip_erase`，默认关闭。
+  - 开启后自动使用直接粘贴/叠图路径，不需要另外勾选直接粘贴。
+  - 不调用 inpainting 擦生肉原文；粘贴范围取「生肉原文蒙版 ∪ 译文蒙版」，
+    再把译文图像素叠上去，对应 manga-remake 默认的叠层方式。
+  - 关闭时保持原行为：OCR 重排先擦原文再重排；直接粘贴也先擦原文。
+- 设置界面、全部 locale、`app_logic.py` 标签映射、server 隐藏键、`doc/SETTINGS.md`、
+  `doc/USAGE.md` 已同步；替换翻译页顶部提示也已说明该设置。
+- 测试：
+  - `python -m pytest test/test_replace_translation_alignment.py -q` → `9 passed`
+  - `python -m pytest test -q` → `1001 passed, 2 skipped, 5 warnings, 11 subtests passed in 60.17s`
+    （exit code 0）
+  - 新测试验证：开启该设置后不调用 inpainting、不调用 OCR 重排，且输出确实发生像素变化；
+    关闭时仍走原来的 inpainting + 重排路径。
+- 未验证：未在真实漫画页与完整模型环境中跑全链路；不擦原文时旧扫描纸纹/色差可能保留，
+  原文与译文笔画差异大时旧字边缘可能露出。
