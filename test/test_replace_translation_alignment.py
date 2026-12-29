@@ -124,8 +124,6 @@ class _FakeReplaceTranslator:
         self.translated_regions = translated_regions
         self.raw_path = str(raw_path) if raw_path is not None else None
         self.last_render_regions = None
-        self.render_calls = 0
-        self.inpaint_calls = 0
 
     def _check_cancelled(self):
         pass
@@ -139,11 +137,7 @@ class _FakeReplaceTranslator:
         ctx.image_name = image.name
         ctx.img_rgb = np.array(image.convert("RGB"))
         ctx.text_regions = self.raw_regions if image.name == self.raw_path else self.translated_regions
-        mask = np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
-        for region in ctx.text_regions:
-            for line in np.asarray(region.lines).reshape(-1, 4, 2):
-                cv2.fillPoly(mask, [line.astype(np.int32)], 255)
-        ctx.mask_raw = mask
+        ctx.mask_raw = np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
         ctx.original_size = image.size
         return ctx
 
@@ -155,11 +149,9 @@ class _FakeReplaceTranslator:
         return mask
 
     async def _run_inpainting(self, config, ctx):
-        self.inpaint_calls += 1
         return np.array(ctx.img_rgb)
 
     async def _run_text_rendering(self, config, ctx):
-        self.render_calls += 1
         self.last_render_regions = list(ctx.text_regions)
         return np.array(ctx.img_inpainted)
 
@@ -219,48 +211,6 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path):
     assert results[0].success is True
     assert translator.last_render_regions is not None
     assert [region.translation for region in translator.last_render_regions] == ["ZZ"]
-    assert translator.render_calls == 1
-    assert translator.inpaint_calls == 1
-
-
-def test_remake_style_overlay_skips_inpainting_and_render(tmp_path):
-    page = _synthetic_page()
-    cv2.putText(page, "AA", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
-    translated = page.copy()
-    cv2.rectangle(translated, (95, 95), (205, 155), (255, 255, 255), -1)
-    cv2.putText(translated, "ZZ", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
-
-    raw_path = tmp_path / "raw.png"
-    Image.fromarray(page).save(raw_path)
-    translated_dir = tmp_path / "manga_translator_work" / "translated_images"
-    translated_dir.mkdir(parents=True)
-    Image.fromarray(translated).save(translated_dir / "raw.png")
-
-    raw_region = TextBlock(
-        lines=[np.array([[100, 100], [200, 100], [200, 150], [100, 150]], dtype=float)],
-        texts=["AA"],
-    )
-    translated_region = TextBlock(
-        lines=[np.array([[100, 100], [200, 100], [200, 150], [100, 150]], dtype=float)],
-        texts=["ZZ"],
-    )
-    translator = _FakeReplaceTranslator([raw_region], [translated_region], raw_path=raw_path)
-    config = Config()
-    config.render.replace_paste_skip_erase = True
-
-    results = asyncio.run(
-        replace_translation.translate_batch_replace_translation(
-            translator, [(str(raw_path), config)], save_info=None
-        )
-    )
-
-    assert len(results) == 1
-    assert results[0].success is True
-    assert results[0].result is not None
-    assert not np.array_equal(np.array(results[0].result), page)
-    # remake-style overlay: direct paste is used automatically, no inpainting, no OCR re-render.
-    assert translator.inpaint_calls == 0
-    assert translator.render_calls == 0
 
 
 def test_find_translated_image_prefers_configured_directory(tmp_path):

@@ -70,7 +70,6 @@ DEFAULT_ADMIN_SETTINGS = {
         # Qt UI 专属参数（替换翻译模式相关）
         'cli.replace_translation',
         'render.enable_template_alignment',
-        'render.replace_paste_skip_erase',
         'render.paste_mask_dilation_pixels',
         'render.replace_feature_alignment',
         'render.replace_skip_unchanged',

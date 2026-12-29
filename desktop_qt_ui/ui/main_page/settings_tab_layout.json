@@ -176,7 +176,6 @@
           "title": "Replace Translation"
         },
         "render.enable_template_alignment",
-        "render.replace_paste_skip_erase",
         "render.paste_mask_dilation_pixels",
         "render.replace_feature_alignment",
         "render.replace_skip_unchanged",

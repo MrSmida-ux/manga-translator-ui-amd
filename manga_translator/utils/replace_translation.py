@@ -308,11 +308,6 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
             render_cfg = getattr(config, 'render', None)
             translated_images_dir = getattr(render_cfg, 'replace_translated_images_dir', '') or ''
             match_by_order = bool(getattr(render_cfg, 'replace_translation_match_by_order', False))
-            # “不擦原文”本身就是 remake 式叠图，选中后不再要求用户额外勾选直接粘贴。
-            use_direct_paste = bool(
-                getattr(render_cfg, 'enable_template_alignment', False)
-                or getattr(render_cfg, 'replace_paste_skip_erase', False)
-            )
             if translated_images_dir:
                 logger.info(f"  Using configured translated image directory: {translated_images_dir}")
 
@@ -566,10 +561,6 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     skip_to_save = True
 
             if not skip_to_save:
-                skip_original_erase = bool(
-                    use_direct_paste and getattr(config.render, 'replace_paste_skip_erase', False)
-                )
-
                 # 临时替换 text_regions 为修复区域
                 original_regions = raw_ctx.text_regions
                 raw_ctx.text_regions = inpaint_regions
@@ -586,11 +577,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                 await _prepare_replace_inpaint_mask(translator, config, raw_ctx, is_none_inpainter)
                 
                 # 根据修复模型配置决定是否执行修复
-                if skip_original_erase:
-                    # remake 式叠图：保留生肉原图，不擦原文；随后用双方蒙版并集直接叠加译文像素
-                    logger.info("    [Direct paste] Skipping original-text inpainting (remake-style overlay)")
-                    raw_ctx.img_inpainted = raw_ctx.img_rgb.copy()
-                elif is_none_inpainter:
+                if is_none_inpainter:
                     # 修复模型为 none，使用智能涂白（直接用蒙版涂白）
                     logger.info("    [Inpainting model=none] Using smart white fill, skipping the inpainting model")
                     # 直接用白色填充蒙版区域
@@ -614,7 +601,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
             
                 # === 步骤6: 渲染或粘贴 ===
                 # 检查是否启用直接粘贴模式
-                if use_direct_paste:
+                if config.render.enable_template_alignment:
                     logger.info("  [5/5] Direct paste mode - using the darken_blend2 compositing algorithm")
 
                     # 获取图像尺寸
@@ -664,22 +651,6 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     # 确保蒙版是单通道
                     if len(translated_mask.shape) == 3:
                         translated_mask = cv2.cvtColor(translated_mask, cv2.COLOR_BGR2GRAY)
-
-                    # remake 式叠图：不擦原文时，用「生肉原文蒙版 ∪ 译文蒙版」覆盖两边的字，
-                    # 再把译文图像素叠上去；否则只按译文蒙版粘贴（原有行为）。
-                    if skip_original_erase:
-                        raw_text_mask = getattr(raw_ctx, 'mask', None)
-                        if raw_text_mask is not None:
-                            if raw_text_mask.shape[:2] != (h, w):
-                                raw_text_mask = cv2.resize(
-                                    raw_text_mask, (w, h), interpolation=cv2.INTER_NEAREST
-                                )
-                            if raw_text_mask.ndim == 3:
-                                raw_text_mask = cv2.cvtColor(raw_text_mask, cv2.COLOR_BGR2GRAY)
-                            translated_mask = cv2.bitwise_or(translated_mask, raw_text_mask)
-                            logger.info("    [Direct paste] Using union of raw-text and translated-text masks (remake-style overlay)")
-                        else:
-                            logger.warning("    [Direct paste] Raw-text mask is unavailable; overlay uses translated mask only")
                 
                     # === 使用配置的膨胀参数处理蒙版 ===
                     # 二值化
@@ -773,7 +744,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                         raw_ctx.result = None
                         
                         # 只有在非直接粘贴模式下才保存 inpainted 和 JSON
-                        if not use_direct_paste:
+                        if not config.render.enable_template_alignment:
                             # 保存修复后的图片（inpainted）到新目录结构
                             # 与正常翻译流程保持一致
                             if translator.save_text and hasattr(raw_ctx, 'img_inpainted') and raw_ctx.img_inpainted is not None:
@@ -788,7 +759,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                         # 导出可编辑PSD（如果启用）
                         if hasattr(config, 'cli') and hasattr(config.cli, 'export_editable_psd') and config.cli.export_editable_psd:
                             # 直接粘贴模式下也不导出 PSD（因为没有文本区域数据）
-                            if not use_direct_paste:
+                            if not config.render.enable_template_alignment:
                                 try:
                                     from .photoshop_export import (
                                         get_psd_output_path,
