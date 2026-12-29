@@ -42,3 +42,17 @@
   - [x] 9.2 自然顺序配对与数量不等跳过测试
   - [x] 9.3 假 translator 流程接入自定义目录 + 顺序匹配
   - [x] 9.4 更新 USAGE/SETTINGS 与三份进度文档
+
+## 2026-12-29 追加：manga-remake 的 LaMa-manga 擦原文
+- [x] 10. 模型与入口
+  - [x] 10.1 移植 remake `textdet/inpaint_lama.py` 为 `inpainting/lama_manga_model.py`
+  - [x] 10.2 新增 `LamaMangaInpainter` 并注册 `Inpainter.lama_manga`
+  - [x] 10.3 `render.replace_use_lama_manga` 开关，默认关闭；开启时替换翻译擦原文固定用该模型
+  - [x] 10.4 调用后恢复原修复模型，避免影响其他模式
+- [x] 11. 界面与文档
+  - [x] 11.1 替换翻译设置项、inpainter 选项、locale、app_logic、server 隐藏键同步
+  - [x] 11.2 `doc/SETTINGS.md`、`doc/USAGE.md` 补充 LaMa-manga 说明
+- [x] 12. 验证
+  - [x] 12.1 假 translator 断言开启后实际使用 `Inpainter.lama_manga` 且恢复原值
+  - [x] 12.2 用本地 `lama-manga.safetensors` 做一次真实模型推理冒烟
+  - [x] 12.3 全量回归（见 DONE.md）

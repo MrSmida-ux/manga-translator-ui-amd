@@ -8,6 +8,7 @@ from .common import CommonInpainter, OfflineInpainter
 from .inpainting_aot import AotInpainter
 from .inpainting_flux import Flux2KleinInpainter
 from .inpainting_lama_mpe import LamaLargeInpainter, LamaMPEInpainter
+from .inpainting_lama_manga import LamaMangaInpainter
 from .none import NoneInpainter
 from .original import OriginalInpainter
 from .blur import BlurInpainter
@@ -35,6 +36,7 @@ INPAINTERS = {
     Inpainter.default: AotInpainter,
     Inpainter.lama_large: LamaLargeInpainter,
     Inpainter.lama_mpe: LamaMPEInpainter,
+    Inpainter.lama_manga: LamaMangaInpainter,
     Inpainter.flux2_klein: Flux2KleinInpainter,
     Inpainter.sd: StableDiffusionInpainter,
     Inpainter.none: NoneInpainter,

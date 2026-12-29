@@ -100,6 +100,7 @@ class Inpainter(str, Enum):
     default = "default"
     lama_large = "lama_large"
     lama_mpe = "lama_mpe"
+    lama_manga = "lama_manga"
     flux2_klein = "flux2-klein"
     sd = "sd"
     none = "none"
@@ -237,6 +238,8 @@ class RenderConfig(BaseModel):
     """Directory containing translated images for replace translation. Empty (default) uses <raw image directory>/manga_translator_work/translated_images."""
     replace_translation_match_by_order: bool = False
     """Replace translation: pair raw and translated images by natural filename order instead of matching filenames. Unpaired extra images are skipped, like manga-remake's filename-order matching."""
+    replace_use_lama_manga: bool = False
+    """Replace translation: use the LaMa-manga model (manga-remake's eraseTemplate model) to erase raw text, regardless of the general inpainter selection."""
     paste_mask_dilation_pixels: int = 10
     """Mask dilation size in pixels for paste mode. Default is 10. Set to 0 to disable dilation. Actual dilation = pixels // 3 iterations with 3x3 kernel."""
     ai_renderer_concurrency: int = 1

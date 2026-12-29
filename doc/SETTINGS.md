@@ -299,6 +299,7 @@
 - **修复模型 (inpainter)**：图像修复算法
   - **lama_large**：大型 LaMa 修复模型（推荐，效果最好）
   - **lama_mpe**：LaMa MPE 修复模型（速度快）
+  - **lama_manga**：LaMa-manga 抹字模型（manga-remake 的 `eraseTemplate` 同款，适合替换翻译擦原文；权重约 204MB，首次使用下载）
   - **default**：AOT 修复器（默认）
 
 - **修复大小 (inpainting_size)**：修复处理时的图像尺寸（越大效果越好但越慢）
@@ -465,6 +466,12 @@
   - 默认：开启
   - 功能：用墨线错配比例判断该块是否被翻译改过；未翻译的拟声词、艺术字等不擦除、不重排
   - 保守处理：墨点太少、两版墨量差异异常或整页大部分被判为未改动时保留所有区域；直接粘贴模式仍使用整张翻译图蒙版
+
+- **用 LaMa-manga 擦原文 (replace_use_lama_manga)**：替换翻译的擦原文步骤固定使用 remake 的 LaMa-manga 模型
+  - 默认：关闭
+  - 功能：开启后忽略上方「修复模型」选择，用 `mayocream/lama-manga`（manga-remake 的 `eraseTemplate` 同款）擦除生肉原文
+  - 权重：约 204MB，首次使用自动下载到 `models/inpainting/lama-manga.safetensors`
+  - 关闭时：仍按上方选择的修复模型执行擦原文
 
 - **译文图片目录 (replace_translated_images_dir)**：替换翻译使用的翻译图所在目录
   - 默认：留空，使用 `<生肉图目录>/manga_translator_work/translated_images`

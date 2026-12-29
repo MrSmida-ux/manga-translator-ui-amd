@@ -57,3 +57,19 @@
   所属目录各自的默认 `translated_images` 分组后配对。
 - 新设置项需要暴露到替换翻译设置区，并保持所有 locale、app_logic 标签映射、
   server 隐藏键同步。
+
+## 2026-12-29 追加：manga-remake 的 LaMa-manga 擦原文
+用户纠正：manga-remake 支持 LaMa 擦原文（`eraseTemplate`），之前的“不擦原文直接
+叠图”是误解，已 revert，不在最终功能中保留。
+
+实现口径：
+- 移植 manga-remake `textdet/inpaint_lama.py` 的 LaMa-manga 推理
+  （`mayocream/lama-manga`，与 remake 的抹字模型一致），新增
+  `Inpainter.lama_manga` / `LamaMangaInpainter`，权重约 204MB，首次使用自动下载
+  到 `models/inpainting/lama-manga.safetensors`。
+- 新增 `render.replace_use_lama_manga`，默认关闭；开启后替换翻译的擦原文步骤固定
+  使用 LaMa-manga，不受全局修复模型选择影响；调用结束后恢复原修复模型，避免泄漏到
+  其他模式。
+- 关闭时保持原行为：使用上方选择的修复模型擦原文。
+- 需要暴露到替换翻译设置区，并同步所有 locale、app_logic 标签映射、server 隐藏键。
+- 未移植 remake 的 `screentone_restore` 网点回填；当前只保证 LaMa-manga 擦原文。

@@ -567,7 +567,11 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                 
                 # 检查修复模型是否为 none
                 inpainter_model = config.inpainter.inpainter if hasattr(config, 'inpainter') and hasattr(config.inpainter, 'inpainter') else None
-                logger.info(f"    [Debug] Inpainting model configuration: {inpainter_model} (type: {type(inpainter_model)})")
+                use_lama_manga = bool(getattr(config.render, 'replace_use_lama_manga', False))
+                if use_lama_manga:
+                    from ..config import Inpainter
+                    inpainter_model = Inpainter.lama_manga
+                logger.info(f"    [Debug] Inpainting model configuration: {inpainter_model} (type: {type(inpainter_model)}, replace_use_lama_manga={use_lama_manga})")
                 
                 # 判断是否为 none（只判断明确设置为 'none' 的情况，不包括 None）
                 is_none_inpainter = (inpainter_model == 'none' or 
@@ -584,6 +588,15 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     raw_ctx.img_inpainted = raw_ctx.img_rgb.copy()
                     if raw_ctx.mask is not None:
                         raw_ctx.img_inpainted[raw_ctx.mask > 0] = 255
+                elif use_lama_manga:
+                    # remake 的 eraseTemplate：替换翻译的擦原文步骤固定使用 LaMa-manga
+                    logger.info("    [Replace] Using LaMa-manga for original-text erasure (remake eraseTemplate model)")
+                    original_inpainter = config.inpainter.inpainter
+                    config.inpainter.inpainter = inpainter_model
+                    try:
+                        raw_ctx.img_inpainted = await translator._run_inpainting(config, raw_ctx)
+                    finally:
+                        config.inpainter.inpainter = original_inpainter
                 else:
                     # 使用修复模型进行修复
                     logger.info(f"    Inpainting with model: {inpainter_model}")

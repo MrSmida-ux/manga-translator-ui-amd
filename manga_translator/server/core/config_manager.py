@@ -73,6 +73,7 @@ DEFAULT_ADMIN_SETTINGS = {
         'render.paste_mask_dilation_pixels',
         'render.replace_feature_alignment',
         'render.replace_skip_unchanged',
+        'render.replace_use_lama_manga',
         'render.replace_translated_images_dir',
         'render.replace_translation_match_by_order',
         # 翻译器高级配置

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 import manga_translator.utils.replace_translation as replace_translation
-from manga_translator.config import Config
+from manga_translator.config import Config, Inpainter
 from manga_translator.utils.generic import Context
 from manga_translator.utils.replace_translation_alignment import (
     estimate_replacement_alignment,
@@ -124,6 +124,8 @@ class _FakeReplaceTranslator:
         self.translated_regions = translated_regions
         self.raw_path = str(raw_path) if raw_path is not None else None
         self.last_render_regions = None
+        self.inpaint_models = []
+        self.render_calls = 0
 
     def _check_cancelled(self):
         pass
@@ -149,9 +151,11 @@ class _FakeReplaceTranslator:
         return mask
 
     async def _run_inpainting(self, config, ctx):
+        self.inpaint_models.append(config.inpainter.inpainter)
         return np.array(ctx.img_rgb)
 
     async def _run_text_rendering(self, config, ctx):
+        self.render_calls += 1
         self.last_render_regions = list(ctx.text_regions)
         return np.array(ctx.img_inpainted)
 
@@ -211,6 +215,53 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path):
     assert results[0].success is True
     assert translator.last_render_regions is not None
     assert [region.translation for region in translator.last_render_regions] == ["ZZ"]
+
+
+def test_lama_manga_inpainter_is_registered():
+    from manga_translator.inpainting import INPAINTERS
+
+    assert INPAINTERS[Inpainter.lama_manga].__name__ == "LamaMangaInpainter"
+
+
+def test_replace_flow_can_force_lama_manga_for_erasure(tmp_path):
+    page = _synthetic_page()
+    cv2.putText(page, "AA", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+    translated = page.copy()
+    cv2.rectangle(translated, (95, 95), (205, 155), (255, 255, 255), -1)
+    cv2.putText(translated, "ZZ", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+
+    raw_path = tmp_path / "raw.png"
+    Image.fromarray(page).save(raw_path)
+    translated_dir = tmp_path / "manga_translator_work" / "translated_images"
+    translated_dir.mkdir(parents=True)
+    Image.fromarray(translated).save(translated_dir / "raw.png")
+
+    raw_region = TextBlock(
+        lines=[np.array([[100, 100], [200, 100], [200, 150], [100, 150]], dtype=float)],
+        texts=["AA"],
+    )
+    translated_region = TextBlock(
+        lines=[np.array([[100, 100], [200, 100], [200, 150], [100, 150]], dtype=float)],
+        texts=["ZZ"],
+    )
+    translator = _FakeReplaceTranslator([raw_region], [translated_region], raw_path=raw_path)
+    config = Config()
+    config.inpainter.inpainter = Inpainter.none
+    config.render.replace_use_lama_manga = True
+
+    results = asyncio.run(
+        replace_translation.translate_batch_replace_translation(
+            translator, [(str(raw_path), config)], save_info=None
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].success is True
+    assert translator.inpaint_models == [Inpainter.lama_manga]
+    # The per-image override must not leak into the config used by other modes.
+    assert config.inpainter.inpainter == Inpainter.none
+    # OCR re-render is still the default rendering path when direct paste is off.
+    assert translator.render_calls == 1
 
 
 def test_find_translated_image_prefers_configured_directory(tmp_path):

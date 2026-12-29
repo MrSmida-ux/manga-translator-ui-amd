@@ -69,3 +69,29 @@
     假 translator 流程在自定义目录 + 顺序匹配下仍能对齐并渲染。
 - 未验证：未在真实漫画页与完整模型环境中跑全链路；顺序匹配只按文件名自然排序，
   不读取文件内容判断配对是否正确。
+
+## 2026-12-29 追加：按用户纠正改为 LaMa-manga 擦原文
+- 之前的“不擦原文直接叠图”理解错误：`adf27a4` 已由 `57cc7d0` revert，
+  最终代码中不再保留 `replace_paste_skip_erase`。
+- 移植 `manga-remake/textdet/inpaint_lama.py` 为
+  `manga_translator/inpainting/lama_manga_model.py`，保留其模型结构、窗口推理、
+  纯色纸面填平和 `ERASE_GROW=2`；只移除了 remake 的权重下载辅助函数，改由本仓库
+  `ModelWrapper` 管理下载。
+- 新增 `LamaMangaInpainter` 并注册 `Inpainter.lama_manga`；权重
+  `mayocream/lama-manga`（约 204MB）首次使用时下载到
+  `models/inpainting/lama-manga.safetensors`，SHA-256
+  `a790515e9da839b8d89af7d565ceb110d908b7d6fbdb991f2acb2ec7d9b08bdb`。
+- 新增 `render.replace_use_lama_manga` 设置，默认关闭；开启时替换翻译的擦原文步骤
+  固定使用 LaMa-manga，不受全局修复模型选择影响，调用后恢复原修复模型值。
+- 全局修复模型下拉框也新增 `lama_manga`，可用于其他模式；locale、`app_logic.py`
+  标签映射、server 隐藏键、`doc/SETTINGS.md`、`doc/USAGE.md` 已同步。
+- 测试：
+  - `python -m pytest test/test_replace_translation_alignment.py -q` → `10 passed`
+  - `python -m pytest test -q` → `1002 passed, 2 skipped, 5 warnings, 11 subtests passed in 47.88s`
+    （exit code 0）
+  - 假 translator 断言：开启 `replace_use_lama_manga` 后 `_run_inpainting` 收到
+    `Inpainter.lama_manga`，调用结束后恢复原 `Inpainter.none`。
+  - 真实模型冒烟：用本地 `lama-manga.safetensors` 对 256×256 合成图推理，
+    `erase_text_image` 返回 `mask_px=18042`、全部走 LaMa、输出最大像素差 232；
+    `LamaMangaInpainter` 类的 `download/load/inpaint/unload` 均通过，约 1.7 秒。
+- 未验证：真实漫画页全链路；未移植 remake 的 `screentone_restore` 网点回填。

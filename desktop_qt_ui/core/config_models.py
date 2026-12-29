@@ -143,6 +143,9 @@ class RenderSettings(BaseModel):
     replace_translation_match_by_order: bool = (
         False  # 替换翻译：按自然文件名顺序一一配对，忽略文件是否同名
     )
+    replace_use_lama_manga: bool = (
+        False  # 替换翻译：擦原文固定使用 LaMa-manga（remake 的 eraseTemplate 模型）
+    )
     paste_mask_dilation_pixels: int = 10  # 粘贴模式蒙版膨胀大小（像素），设为0禁用膨胀
     ai_renderer_concurrency: int = 1
 

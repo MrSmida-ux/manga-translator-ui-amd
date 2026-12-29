@@ -1314,6 +1314,7 @@ class MainAppLogic(QObject):
                     "paste_mask_dilation_pixels": self._t("label_paste_mask_dilation_pixels"),
                     "replace_feature_alignment": self._t("label_replace_feature_alignment"),
                     "replace_skip_unchanged": self._t("label_replace_skip_unchanged"),
+                    "replace_use_lama_manga": self._t("label_replace_use_lama_manga"),
                     "replace_translated_images_dir": self._t("label_replace_translated_images_dir"),
                     "replace_translation_match_by_order": self._t("label_replace_translation_match_by_order"),
                     "ai_renderer_concurrency": self._t("label_ai_renderer_concurrency"),
