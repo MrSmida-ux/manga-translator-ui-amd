@@ -1,6 +1,7 @@
 import _bootstrap  # noqa: F401
 
 import asyncio
+import os
 
 import cv2
 import numpy as np
@@ -118,9 +119,10 @@ class _FakeReplaceTranslator:
     save_text = False
     save_quality = 100
 
-    def __init__(self, raw_regions, translated_regions):
+    def __init__(self, raw_regions, translated_regions, raw_path=None):
         self.raw_regions = raw_regions
         self.translated_regions = translated_regions
+        self.raw_path = str(raw_path) if raw_path is not None else None
         self.last_render_regions = None
 
     def _check_cancelled(self):
@@ -134,7 +136,7 @@ class _FakeReplaceTranslator:
         ctx.input = image
         ctx.image_name = image.name
         ctx.img_rgb = np.array(image.convert("RGB"))
-        ctx.text_regions = self.raw_regions if image.name.endswith("raw.png") else self.translated_regions
+        ctx.text_regions = self.raw_regions if image.name == self.raw_path else self.translated_regions
         ctx.mask_raw = np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
         ctx.original_size = image.size
         return ctx
@@ -163,7 +165,7 @@ class _FakeReplaceTranslator:
         pass
 
 
-def test_replace_flow_matches_regions_through_alignment(tmp_path, monkeypatch):
+def test_replace_flow_matches_regions_through_alignment(tmp_path):
     page = _synthetic_page()
     # Raw text occupies the box (100, 100)-(200, 150).
     cv2.putText(page, "AA", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
@@ -179,8 +181,10 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path, monkeypatch):
     cv2.rectangle(translated, (135, 155), (225, 205), (255, 255, 255), -1)
     cv2.putText(translated, "ZZ", (150, 195), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
 
+    custom_translated_dir = tmp_path / "my_translated"
+    custom_translated_dir.mkdir()
     raw_path = tmp_path / "raw.png"
-    translated_path = tmp_path / "trans.png"
+    translated_path = custom_translated_dir / "translated_001.png"
     Image.fromarray(page).save(raw_path)
     Image.fromarray(translated).save(translated_path)
 
@@ -192,9 +196,10 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path, monkeypatch):
         lines=[np.array([[140, 160], [220, 160], [220, 200], [140, 200]], dtype=float)],
         texts=["ZZ"],
     )
-    translator = _FakeReplaceTranslator([raw_region], [translated_region])
+    translator = _FakeReplaceTranslator([raw_region], [translated_region], raw_path=raw_path)
     config = Config()
-    monkeypatch.setattr(replace_translation, "find_translated_image", lambda _path: str(translated_path))
+    config.render.replace_translated_images_dir = str(custom_translated_dir)
+    config.render.replace_translation_match_by_order = True
 
     results = asyncio.run(
         replace_translation.translate_batch_replace_translation(
@@ -206,3 +211,55 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path, monkeypatch):
     assert results[0].success is True
     assert translator.last_render_regions is not None
     assert [region.translation for region in translator.last_render_regions] == ["ZZ"]
+
+
+def test_find_translated_image_prefers_configured_directory(tmp_path):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    raw_path = raw_dir / "001.png"
+    Image.new("RGB", (4, 4)).save(raw_path)
+
+    default_dir = raw_dir / "manga_translator_work" / "translated_images"
+    default_dir.mkdir(parents=True)
+    default_path = default_dir / "001.png"
+    Image.new("RGB", (4, 4)).save(default_path)
+
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir()
+    custom_path = custom_dir / "001.png"
+    Image.new("RGB", (4, 4)).save(custom_path)
+
+    assert replace_translation.find_translated_image(str(raw_path), str(custom_dir)) == str(custom_path)
+    assert replace_translation.find_translated_image(str(raw_path)) == str(default_path)
+
+
+def test_order_matching_pairs_by_natural_filename_order(tmp_path):
+    raw_dir = tmp_path / "raw"
+    translated_dir = tmp_path / "translated"
+    raw_dir.mkdir()
+    translated_dir.mkdir()
+    raw_names = ["page10.png", "page2.png", "page1.png"]
+    translated_names = ["scan10.png", "scan2.png", "scan1.png"]
+    for name in raw_names:
+        Image.new("RGB", (4, 4)).save(raw_dir / name)
+    for name in translated_names:
+        Image.new("RGB", (4, 4)).save(translated_dir / name)
+
+    raw_paths = [str(raw_dir / name) for name in raw_names]
+    mapping = replace_translation.build_translated_image_order_map(
+        [(path, str(translated_dir)) for path in raw_paths]
+    )
+
+    key = lambda path: os.path.normcase(os.path.normpath(os.path.abspath(path)))
+    assert mapping[key(raw_dir / "page1.png")] == str(translated_dir / "scan1.png")
+    assert mapping[key(raw_dir / "page2.png")] == str(translated_dir / "scan2.png")
+    assert mapping[key(raw_dir / "page10.png")] == str(translated_dir / "scan10.png")
+
+    # Extra raw images without a translated partner are skipped (manga-remake behavior).
+    extra = raw_dir / "page11.png"
+    Image.new("RGB", (4, 4)).save(extra)
+    mapping = replace_translation.build_translated_image_order_map(
+        [(path, str(translated_dir)) for path in raw_paths + [str(extra)]]
+    )
+    assert len(mapping) == 3
+    assert key(extra) not in mapping

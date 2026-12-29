@@ -25,3 +25,20 @@
   - [x] 6.1 更新 `doc/USAGE.md` / `doc/SETTINGS.md` 中替换翻译说明
   - [x] 6.2 核对 git diff，确认不改其他模式默认行为
   - [x] 6.3 在 DONE.md 写完成证据、测试命令与未验证项
+
+## 2026-12-29 追加：自定义译文目录 + 按文件顺序匹配
+- [x] 7. 自定义译文目录
+  - [x] 7.1 `RenderConfig` / `RenderSettings` 新增 `replace_translated_images_dir`
+  - [x] 7.2 `find_translated_image` 支持传入目录；空值保持原默认目录
+  - [x] 7.3 设置界面加「选择文件夹」按钮，支持手输或浏览
+  - [x] 7.4 locale、app_logic、server 隐藏键同步
+- [x] 8. 按文件顺序匹配
+  - [x] 8.1 参照 manga-remake `img_match_name` 实现自然文件名排序 + 一一配对 + 多余跳过
+  - [x] 8.2 新增 `replace_translation_match_by_order` 开关，默认关闭
+  - [x] 8.3 批处理循环前预生成顺序映射，循环内按映射取译文
+  - [x] 8.4 设置界面、locale、app_logic、server 隐藏键同步
+- [x] 9. 测试与文档
+  - [x] 9.1 自定义目录优先/默认回退测试
+  - [x] 9.2 自然顺序配对与数量不等跳过测试
+  - [x] 9.3 假 translator 流程接入自定义目录 + 顺序匹配
+  - [x] 9.4 更新 USAGE/SETTINGS 与三份进度文档

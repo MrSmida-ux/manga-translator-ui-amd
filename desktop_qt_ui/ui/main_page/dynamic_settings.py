@@ -4,6 +4,7 @@ import os
 from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSlot
 from PyQt6.QtGui import QIntValidator
 from PyQt6.QtWidgets import (
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QSizePolicy,
@@ -1435,6 +1436,28 @@ def _create_param_widgets(self, data, parent_layout, prefix=""):
                     if options:
                         widget.setCurrentText(options[0])
                 widget.currentTextChanged.connect(lambda text, k=full_key: self._on_setting_changed(text, k, None))
+
+        elif full_key == "render.replace_translated_images_dir":
+            widget = QLineEdit(value or "")
+            widget.setMinimumWidth(260)
+            widget.setPlaceholderText("manga_translator_work/translated_images")
+            widget.editingFinished.connect(
+                lambda k=full_key, w=widget: self._on_setting_changed(w.text().strip(), k, None)
+            )
+            browse_button = QPushButton(self._t("Select Folder"))
+
+            def _choose_translated_images_dir(_checked=False, k=full_key, w=widget):
+                current = w.text().strip()
+                start_dir = current if current and os.path.isdir(current) else ""
+                directory = QFileDialog.getExistingDirectory(
+                    self, self._t("Select Folder"), start_dir
+                )
+                if directory:
+                    w.setText(directory)
+                    self._on_setting_changed(directory, k, None)
+
+            browse_button.clicked.connect(_choose_translated_images_dir)
+            widget = [widget, browse_button]
 
         elif isinstance(value, str):
             widget = QLineEdit(value)

@@ -73,6 +73,8 @@ DEFAULT_ADMIN_SETTINGS = {
         'render.paste_mask_dilation_pixels',
         'render.replace_feature_alignment',
         'render.replace_skip_unchanged',
+        'render.replace_translated_images_dir',
+        'render.replace_translation_match_by_order',
         # 翻译器高级配置
         'translator.enable_post_translation_check',
         'translator.post_check_max_retry_attempts',

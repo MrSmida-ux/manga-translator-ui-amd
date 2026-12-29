@@ -22,8 +22,9 @@
 import asyncio
 import logging
 import os
+import re
 import traceback
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -235,6 +236,26 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
     
     display_total = global_total if global_total is not None else len(images_with_configs)
     failed_count = 0
+
+    # 文件顺序匹配：在进入循环前按自然文件名顺序把本批生肉图与译文图配对。
+    # 译文目录由每个配置指定；未指定时按生肉图各自的默认 translated_images 目录分组。
+    order_entries: List[Tuple[str, Optional[str]]] = []
+    for image, config in images_with_configs:
+        render_cfg = getattr(config, 'render', None)
+        if not bool(getattr(render_cfg, 'replace_translation_match_by_order', False)):
+            continue
+        raw_path = image if isinstance(image, str) else getattr(image, 'name', None)
+        if isinstance(raw_path, str) and raw_path:
+            order_entries.append((
+                raw_path,
+                getattr(render_cfg, 'replace_translated_images_dir', '') or '',
+            ))
+    order_map = build_translated_image_order_map(order_entries) if order_entries else {}
+    if order_entries:
+        logger.info(
+            f"Replace translation order matching enabled: {len(order_map)}/{len(order_entries)} "
+            "raw images paired by natural filename order"
+        )
     
     for idx, (image, config) in enumerate(images_with_configs):
         # ✅ 检查停止标志
@@ -284,7 +305,26 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
             translator._set_image_context(config, image)
             
             # === 步骤1: 查找翻译图 ===
-            translated_path = find_translated_image(image_name)
+            render_cfg = getattr(config, 'render', None)
+            translated_images_dir = getattr(render_cfg, 'replace_translated_images_dir', '') or ''
+            match_by_order = bool(getattr(render_cfg, 'replace_translation_match_by_order', False))
+            if translated_images_dir:
+                logger.info(f"  Using configured translated image directory: {translated_images_dir}")
+
+            translated_path = None
+            if match_by_order:
+                if isinstance(image_name, str) and image_name:
+                    translated_path = order_map.get(_path_key(image_name))
+                if translated_path:
+                    logger.info(f"  Order-matched translated image: {translated_path}")
+                else:
+                    logger.warning(
+                        "  [Skip] No order-matched translated image found for "
+                        f"{os.path.basename(image_name)} (order matching does not fall back to filename matching)"
+                    )
+            else:
+                translated_path = find_translated_image(image_name, translated_images_dir)
+
             if not translated_path:
                 logger.warning(f"  [Skip] No corresponding translated image found: {os.path.basename(image_name)}")
                 ctx = Context()
@@ -814,20 +854,103 @@ class ReplaceTranslationResult:
                f"matched={len(self.matched_regions)}, raw={len(self.raw_regions)})"
 
 
-def find_translated_image(raw_image_path: str) -> Optional[str]:
+def _path_key(path: str) -> str:
+    """Canonical key for matching the same image path across the batch."""
+    return os.path.normcase(os.path.normpath(os.path.abspath(path)))
+
+
+def _resolve_translated_images_dir(
+    raw_image_path: str,
+    translated_images_dir: Optional[str] = None,
+) -> str:
+    if translated_images_dir:
+        translated_dir = os.path.expandvars(os.path.expanduser(str(translated_images_dir).strip()))
+        if not os.path.isabs(translated_dir):
+            translated_dir = os.path.abspath(translated_dir)
+        return os.path.normpath(translated_dir)
+    work_dir = get_work_dir(raw_image_path)
+    return os.path.join(work_dir, TRANSLATED_IMAGES_SUBDIR)
+
+
+def _natural_sort_key(filename: str):
+    """Sort 1, 2, 10 in numeric order instead of 1, 10, 2 (manga-remake rule)."""
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r'(\d+)', filename)]
+
+
+def _list_supported_images(directory: str) -> List[str]:
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    paths = []
+    for name in names:
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and os.path.splitext(name)[1].lower() in SUPPORTED_IMAGE_EXTENSIONS:
+            paths.append(path)
+    paths.sort(key=lambda path: _natural_sort_key(os.path.basename(path)))
+    return paths
+
+
+def build_translated_image_order_map(
+    raw_entries: Sequence[Tuple[str, Optional[str]]],
+) -> Dict[str, str]:
+    """Pair raw and translated images by natural filename order.
+
+    ``raw_entries`` is ``[(raw_image_path, configured_translated_dir), ...]``.
+    Raw images are grouped by their resolved translated directory; inside each
+    group both sides are sorted by natural filename order and zipped up to the
+    shorter list.  Images without a partner are intentionally left out, exactly
+    like manga-remake's "文件名顺序匹配".
+
+    Returns ``{canonical_raw_path: translated_image_path}``.
+    """
+    groups: Dict[str, List[str]] = {}
+    for raw_image_path, configured_dir in raw_entries:
+        if not raw_image_path:
+            continue
+        translated_dir = _resolve_translated_images_dir(raw_image_path, configured_dir)
+        groups.setdefault(translated_dir, []).append(raw_image_path)
+
+    mapping: Dict[str, str] = {}
+    for translated_dir, raw_paths in groups.items():
+        translated_files = _list_supported_images(translated_dir)
+        if not translated_files:
+            logger.warning(f"Order matching: no translated images found in {translated_dir}")
+            continue
+        sorted_raw = sorted(raw_paths, key=lambda path: _natural_sort_key(os.path.basename(path)))
+        pair_count = min(len(sorted_raw), len(translated_files))
+        for raw_path, translated_path in zip(sorted_raw, translated_files):
+            mapping[_path_key(raw_path)] = translated_path
+        logger.info(
+            f"Order matching: {len(sorted_raw)} raw images, {len(translated_files)} translated images "
+            f"in {translated_dir} -> {pair_count} pairs"
+        )
+        if len(sorted_raw) != len(translated_files):
+            logger.warning(
+                "Order matching: image counts differ; unpaired extra images will be skipped "
+                f"(raw={len(sorted_raw)}, translated={len(translated_files)})"
+            )
+    return mapping
+
+
+def find_translated_image(
+    raw_image_path: str,
+    translated_images_dir: Optional[str] = None,
+) -> Optional[str]:
     """
     查找生肉图对应的翻译图
-    
-    在 manga_translator_work/translated_images/ 目录下查找同名图片
-    
+
+    默认在生肉图目录下的 manga_translator_work/translated_images/ 查找；
+    若传入 translated_images_dir，则优先使用用户指定的译文目录。
+
     Args:
         raw_image_path: 生肉图路径
-        
+        translated_images_dir: 可选，用户指定的译文图片目录
+
     Returns:
         翻译图路径，如果不存在返回None
     """
-    work_dir = get_work_dir(raw_image_path)
-    translated_dir = os.path.join(work_dir, TRANSLATED_IMAGES_SUBDIR)
+    translated_dir = _resolve_translated_images_dir(raw_image_path, translated_images_dir)
     
     if not os.path.isdir(translated_dir):
         logger.warning(f"Translated image directory does not exist: {translated_dir}")

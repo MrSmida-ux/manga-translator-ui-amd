@@ -233,6 +233,10 @@ class RenderConfig(BaseModel):
     """Replace translation: align translated and raw pages with AKAZE + RANSAC + ECC before matching regions. Falls back to size scaling when the match is unreliable."""
     replace_skip_unchanged: bool = True
     """Replace translation (OCR re-render mode): skip text regions whose glyphs are unchanged between the raw and translated pages, e.g. untranslated sound effects."""
+    replace_translated_images_dir: str = ""
+    """Directory containing translated images for replace translation. Empty (default) uses <raw image directory>/manga_translator_work/translated_images."""
+    replace_translation_match_by_order: bool = False
+    """Replace translation: pair raw and translated images by natural filename order instead of matching filenames. Unpaired extra images are skipped, like manga-remake's filename-order matching."""
     paste_mask_dilation_pixels: int = 10
     """Mask dilation size in pixels for paste mode. Default is 10. Set to 0 to disable dilation. Actual dilation = pixels // 3 iterations with 3x3 kernel."""
     ai_renderer_concurrency: int = 1

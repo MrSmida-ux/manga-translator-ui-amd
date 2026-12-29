@@ -47,3 +47,25 @@
   本轮只做了单元测试与假 translator 流程验证，未在完整模型环境跑过真实页面。
 - 说明：`replace_skip_unchanged` 只作用于 OCR 重排渲染路径；直接粘贴模式仍使用
   翻译图完整蒙版（设置说明与 locale 描述已写明）。
+
+## 2026-12-29 追加：自定义译文目录 + 按文件顺序匹配
+- 配置项：
+  - `render.replace_translated_images_dir`：默认空，走原
+    `<生肉图目录>/manga_translator_work/translated_images`；非空时使用用户指定目录。
+  - `render.replace_translation_match_by_order`：默认关闭；开启后忽略文件名，按自然
+    文件名顺序配对（参照 manga-remake 的 `img_match_name`：1、2、10…，多余图片跳过）。
+- 实现：
+  - `find_translated_image` 增加可选目录参数，并抽出 `_resolve_translated_images_dir`。
+  - 新增 `build_translated_image_order_map`、`_natural_sort_key`、`_list_supported_images`；
+    在批处理进入循环前一次性生成顺序映射，循环内按映射取译文图。
+  - 设置界面为译文目录提供输入框 +「选择文件夹」按钮；顺序匹配为开关。
+  - locale、`app_logic.py` 标签映射、替换翻译页顶部提示、server 隐藏键同步更新；
+    `doc/SETTINGS.md`、`doc/USAGE.md` 同步。
+- 测试：
+  - `python -m pytest test/test_replace_translation_alignment.py -q` → `8 passed`
+  - `python -m pytest test -q` → `1000 passed, 2 skipped, 5 warnings, 11 subtests passed in 44.99s`
+    （exit code 0）
+  - 新增测试覆盖：自定义目录优先/默认回退、自然顺序配对、数量不等时跳过多余图片、
+    假 translator 流程在自定义目录 + 顺序匹配下仍能对齐并渲染。
+- 未验证：未在真实漫画页与完整模型环境中跑全链路；顺序匹配只按文件名自然排序，
+  不读取文件内容判断配对是否正确。

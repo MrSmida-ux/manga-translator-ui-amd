@@ -179,6 +179,8 @@
         "render.paste_mask_dilation_pixels",
         "render.replace_feature_alignment",
         "render.replace_skip_unchanged",
+        "render.replace_translated_images_dir",
+        "render.replace_translation_match_by_order",
         {
           "kind": "divider",
           "title": "Upscaling"

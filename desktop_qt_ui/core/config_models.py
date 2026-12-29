@@ -139,6 +139,10 @@ class RenderSettings(BaseModel):
     replace_skip_unchanged: bool = (
         True  # 替换翻译：跳过两版字形未改动的区域（未翻译拟声词等）
     )
+    replace_translated_images_dir: str = ""  # 替换翻译：译文图片目录，空=生肉图目录下 manga_translator_work/translated_images
+    replace_translation_match_by_order: bool = (
+        False  # 替换翻译：按自然文件名顺序一一配对，忽略文件是否同名
+    )
     paste_mask_dilation_pixels: int = 10  # 粘贴模式蒙版膨胀大小（像素），设为0禁用膨胀
     ai_renderer_concurrency: int = 1
 

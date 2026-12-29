@@ -39,3 +39,21 @@
 ## 范围外（留作后续）
 - 把上层译文页检测结果并入生肉修复蒙版（manga-remake 的 `ref_detect`）；
 - 网点回填、整页色调/纹理匹配、PSD 分层合成。
+
+## 2026-12-29 追加：自定义译文目录 + 按文件顺序匹配
+用户要求：
+1. 可以自己选择译文图片目录，而不是固定使用
+   `<生肉图目录>/manga_translator_work/translated_images`；
+2. 文件名不一致时，支持按文件顺序配对，参照 `E:\project\manga-remake` 的
+   `img_match_name`（自然文件名排序 + 一一配对 + 多余图片跳过）。
+
+实现口径：
+- `render.replace_translated_images_dir`：留空走原默认目录；非空时所有生肉图
+  都从该目录按同名文件查找（同扩展名优先，其他受支持扩展名回退）。
+- `render.replace_translation_match_by_order`：默认关闭；开启后忽略文件名，
+  生肉图与译文图分别按自然文件名顺序（1、2、10…）排序，再按位置配对；
+  数量不等时只处理能配上的部分，与 manga-remake 一致。
+- 顺序配对在批处理进入循环前一次性生成映射；若未指定自定义目录，则按生肉图
+  所属目录各自的默认 `translated_images` 分组后配对。
+- 新设置项需要暴露到替换翻译设置区，并保持所有 locale、app_logic 标签映射、
+  server 隐藏键同步。

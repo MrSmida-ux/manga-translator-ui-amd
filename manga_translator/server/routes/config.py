@@ -39,6 +39,8 @@ SERVER_HIDDEN_CONFIG_KEYS = {
     "render.paste_mask_dilation_pixels",
     "render.replace_feature_alignment",
     "render.replace_skip_unchanged",
+    "render.replace_translated_images_dir",
+    "render.replace_translation_match_by_order",
     # 服务器端控制，用户端不应暴露
     "cli.batch_size",
     "cli.batch_concurrent",
