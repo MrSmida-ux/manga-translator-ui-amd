@@ -175,6 +175,7 @@
   "Use System Proxy": "Use System Proxy",
   "Software Updates": "Software Updates",
   "Update Check Not Run": "Updates have not been checked yet.",
+  "Update Check Disabled on This Branch": "Automatic update checking is disabled on this branch ({branch}). Auto-update only supports the main / beta branches.",
   "Check for Updates": "Check for Updates",
   "Checking for Updates": "Checking for Updates",
   "Checking for Updates Status": "Checking for the latest release…",

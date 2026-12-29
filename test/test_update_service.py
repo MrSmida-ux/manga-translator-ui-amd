@@ -43,6 +43,55 @@ def test_git_commands_use_no_window_creation_flags_and_disable_prompts(monkeypat
     assert captured["env"]["GCM_INTERACTIVE"] == "Never"
 
 
+def test_fetch_origin_refreshes_remote_tracking_ref(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_run(root, args, **kwargs):
+        captured["args"] = args
+        return git_update_helpers.subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(git_update_helpers, "_run_git", fake_run)
+
+    assert git_update_helpers.fetch_origin(tmp_path, "main", executable="git")
+    assert "fetch" in captured["args"]
+    assert "+refs/heads/main:refs/remotes/origin/main" in captured["args"]
+
+
+def test_view_disables_updates_on_custom_fork_branch(monkeypatch):
+    from types import SimpleNamespace
+    from ui.main_page import view as view_module
+
+    monkeypatch.setattr(view_module, "current_branch", lambda _root: ("fork", False))
+    dummy = SimpleNamespace(
+        _update_branch="main",
+        _current_branch_name="",
+        _update_check_supported=True,
+    )
+    view_module.MainView._resolve_update_branch(dummy)
+    assert dummy._update_check_supported is False
+    assert dummy._current_branch_name == "fork"
+
+
+def test_view_uses_current_supported_branch_and_detached_default(monkeypatch):
+    from types import SimpleNamespace
+    from ui.main_page import view as view_module
+
+    monkeypatch.setattr(view_module, "current_branch", lambda _root: ("beta", False))
+    dummy = SimpleNamespace(
+        _update_branch="main",
+        _current_branch_name="",
+        _update_check_supported=True,
+    )
+    view_module.MainView._resolve_update_branch(dummy)
+    assert dummy._update_check_supported is True
+    assert dummy._update_branch == "beta"
+
+    monkeypatch.setattr(view_module, "current_branch", lambda _root: ("v3.0.5", True))
+    view_module.MainView._resolve_update_branch(dummy)
+    assert dummy._update_check_supported is True
+    assert dummy._update_branch == "main"
+
+
 def test_update_info_reports_only_newer_release_as_available():
     newer = UpdateInfo("2.2.10", "2.2.11", "https://example.test", "", "")
     same = UpdateInfo("2.2.10", "2.2.10", "https://example.test", "", "")

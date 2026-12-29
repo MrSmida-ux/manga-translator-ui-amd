@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
@@ -8,6 +10,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import BodyLabel, CaptionLabel, CardWidget, ProgressBar
 
 from manga_translator.workflow_stages import WORKFLOW_SPECS
+from desktop_qt_ui.core.git_update_helpers import current_branch
 from services import get_config_service, get_i18n_manager
 from services.update_service import UpdateChecker, UpdateInfo, launch_update_maintenance
 from ui.main_page import dynamic_settings as main_view_dynamic
@@ -140,7 +143,10 @@ class MainView(QObject):
         self._active_api_tasks = {}
         self._update_check_in_progress = False
         self._latest_update_info: UpdateInfo | None = None
+        self._current_branch_name = ""
+        self._update_check_supported = True
         self._update_branch = "main"
+        self._resolve_update_branch()
         self.update_checker = UpdateChecker(self)
         self.update_checker.check_finished.connect(self._on_update_check_finished)
         self.update_checker.check_failed.connect(self._on_update_check_failed)
@@ -151,6 +157,15 @@ class MainView(QObject):
         self.translation_interface = self._create_translation_interface(self.translation_page)
         self.settings_page = self._create_settings_page()
         self.about_page = self._create_about_page()
+        if not self._update_check_supported:
+            for attr in ("about_check_updates_button", "about_update_branch_combo"):
+                widget = getattr(self, attr, None)
+                if widget is not None:
+                    widget.setEnabled(False)
+            self._set_about_update_status(
+                "Update Check Disabled on This Branch",
+                branch=self._current_branch_name or "unknown",
+            )
         self.env_page = self._create_env_page()
         self.prompt_page = self._create_prompt_page()
         self.replacements_page = self._create_replacements_page()
@@ -218,11 +233,35 @@ class MainView(QObject):
             return self.i18n.translate(key, **kwargs)
         return key
 
+    def _resolve_update_branch(self):
+        """Auto-update must not compare a custom fork branch against main."""
+        try:
+            branch, detached = current_branch(Path(__file__).resolve().parents[3])
+            self._current_branch_name = branch or ""
+            if detached:
+                self._update_branch = "main"
+                return
+            if branch in ("main", "beta"):
+                self._update_branch = branch
+                return
+            self._update_check_supported = False
+        except Exception:
+            # If Git state cannot be read, keep the historical main-branch check.
+            self._current_branch_name = ""
+
     def _maybe_auto_check_updates(self):
+        if not self._update_check_supported:
+            return
         if bool(self.config_service.get_config().app.auto_check_updates):
             self.check_for_updates(auto=True)
 
     def check_for_updates(self, auto: bool = False):
+        if not self._update_check_supported:
+            self._set_about_update_status(
+                "Update Check Disabled on This Branch",
+                branch=self._current_branch_name or "unknown",
+            )
+            return
         if self._update_check_in_progress:
             return
         self._update_check_in_progress = True
@@ -265,6 +304,12 @@ class MainView(QObject):
 
     def start_update_maintenance(self) -> bool:
         """Launch the existing packaging/launch.py maintenance workflow."""
+        if not self._update_check_supported:
+            self._set_about_update_status(
+                "Update Check Disabled on This Branch",
+                branch=self._current_branch_name or "unknown",
+            )
+            return False
         started = launch_update_maintenance(self._update_branch)
         if started:
             self._set_about_update_status("Update Process Started")

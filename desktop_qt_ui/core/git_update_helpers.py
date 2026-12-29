@@ -147,10 +147,20 @@ def fetch_origin(
     timeout: float = 30,
     executable: str | None = None,
 ) -> bool:
-    """Fetch one origin branch, returning whether the remote ref is current."""
+    """Fetch one origin branch and refresh its remote-tracking ref.
+
+    A plain ``git fetch origin <branch>`` only writes FETCH_HEAD when the
+    repository's fetch refspec is narrow (the AMD fork keeps a single configured
+    refspec).  Update ``refs/remotes/origin/<branch>`` explicitly so
+    ``remote_commit``/``remote_file`` never read a stale commit.
+    """
     result = _run_git(
         root,
-        ["fetch", "origin", branch],
+        [
+            "fetch",
+            "origin",
+            f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+        ],
         timeout=timeout,
         executable=executable,
     )

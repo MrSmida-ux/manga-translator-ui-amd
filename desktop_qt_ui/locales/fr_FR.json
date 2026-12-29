@@ -175,6 +175,7 @@
   "Use System Proxy": "Utiliser le proxy système",
   "Software Updates": "Mises à jour logicielles",
   "Update Check Not Run": "Les mises à jour n'ont pas encore été vérifiées.",
+  "Update Check Disabled on This Branch": "La vérification automatique des mises à jour est désactivée sur cette branche ({branch}). La mise à jour automatique ne prend en charge que les branches main / beta.",
   "Check for Updates": "Vérifier les mises à jour",
   "Checking for Updates": "Vérification des mises à jour",
   "Checking for Updates Status": "Recherche de la dernière version…",

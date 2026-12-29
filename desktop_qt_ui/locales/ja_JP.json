@@ -175,6 +175,7 @@
   "Use System Proxy": "システムプロキシを使用",
   "Software Updates": "ソフトウェア更新",
   "Update Check Not Run": "更新をまだ確認していません。",
+  "Update Check Disabled on This Branch": "このブランチ（{branch}）では自動更新チェックを行いません。自動更新は main / beta ブランチのみ対応しています。",
   "Check for Updates": "更新を確認",
   "Checking for Updates": "更新を確認中",
   "Checking for Updates Status": "最新リリースを確認しています…",

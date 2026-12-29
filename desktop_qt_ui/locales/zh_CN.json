@@ -175,6 +175,7 @@
   "Use System Proxy": "使用系统代理",
   "Software Updates": "软件更新",
   "Update Check Not Run": "尚未检查更新。",
+  "Update Check Disabled on This Branch": "当前分支（{branch}）不自动检查更新。自动更新只支持 main / beta 分支。",
   "Check for Updates": "检查更新",
   "Checking for Updates": "正在检查更新",
   "Checking for Updates Status": "正在检查最新版本…",

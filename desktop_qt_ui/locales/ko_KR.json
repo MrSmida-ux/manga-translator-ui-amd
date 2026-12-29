@@ -175,6 +175,7 @@
   "Use System Proxy": "시스템 프록시 사용",
   "Software Updates": "소프트웨어 업데이트",
   "Update Check Not Run": "아직 업데이트를 확인하지 않았습니다.",
+  "Update Check Disabled on This Branch": "현재 브랜치({branch})에서는 자동 업데이트 확인을 하지 않습니다. 자동 업데이트는 main / beta 브랜치만 지원합니다.",
   "Check for Updates": "업데이트 확인",
   "Checking for Updates": "업데이트 확인 중",
   "Checking for Updates Status": "최신 릴리스를 확인하는 중…",

@@ -95,3 +95,24 @@
     `erase_text_image` 返回 `mask_px=18042`、全部走 LaMa、输出最大像素差 232；
     `LamaMangaInpainter` 类的 `download/load/inpaint/unload` 均通过，约 1.7 秒。
 - 未验证：真实漫画页全链路；未移植 remake 的 `screentone_restore` 网点回填。
+
+## 2026-12-29 追加：修复 fork 分支误报更新
+- 现象：当前 3.0.5，弹窗提示“最新 3.0.4”，提交 32bb7f4 → a619ca6，落后 36 个。
+- 定位：
+  - 桌面 UI 的 `_update_branch` 固定为 `main`，在 `fork` 分支上仍拿 `origin/main` 比较；
+  - 本仓库 origin 的 fetch refspec 很窄，旧版 `fetch_origin` 只写 FETCH_HEAD，
+    `origin/main` 停留在旧提交 a619ca6；
+  - 更新工具会 `checkout -f -B` 目标分支并覆盖本地改动，不能对 fork 分支自动提示更新。
+- 修复：
+  - `desktop_qt_ui/ui/main_page/view.py`：启动时读取当前分支；main/beta 用当前分支，
+    detached 回落 main，其他分支禁用自动/手动更新检查与更新入口；关于页对应按钮/下拉框禁用并显示提示。
+  - `desktop_qt_ui/core/git_update_helpers.py`：`fetch_origin` 改为
+    `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>`，确保远程引用刷新。
+  - 全部 locale 新增“当前分支不自动检查更新”提示。
+- 测试：
+  - `python -m pytest test/test_update_service.py -q` → `12 passed`
+  - `python -m pytest test -q` → `1005 passed, 2 skipped, 5 warnings, 11 subtests passed in 43.91s`
+    （exit code 0）
+  - 实测：在 `fork` 分支调用 `_resolve_update_branch` 得到 `supported=False`；
+    修复后的 fetch 将 `origin/main` 从陈旧 a619ca6 刷新到 `9f015e6c17d4ef703497fe384743e848738c0c4b`（behind=37）。
+- 边界：本次只修桌面 UI 的更新检查；手工运行打包维护脚本仍应遵循其自身分支逻辑。

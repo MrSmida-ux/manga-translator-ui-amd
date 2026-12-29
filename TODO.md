@@ -56,3 +56,18 @@
   - [x] 12.1 假 translator 断言开启后实际使用 `Inpainter.lama_manga` 且恢复原值
   - [x] 12.2 用本地 `lama-manga.safetensors` 做一次真实模型推理冒烟
   - [x] 12.3 全量回归（见 DONE.md）
+
+## 2026-12-29 追加：修复 fork 分支误报更新
+- [x] 13. 原因定位
+  - [x] 13.1 确认 UI 的 `_update_branch` 固定为 `main`
+  - [x] 13.2 确认本仓库 origin 的 fetch refspec 很窄，`origin/main` 停留在 a619ca6
+  - [x] 13.3 确认更新工具会强制 checkout 目标分支
+- [x] 14. 修复
+  - [x] 14.1 非 main/beta 分支禁用更新检查/入口；main/beta 跟随当前分支；detached 回落 main
+  - [x] 14.2 `fetch_origin` 强制刷新 `refs/remotes/origin/<branch>`
+  - [x] 14.3 关于页禁用更新按钮/分支下拉并显示提示
+  - [x] 14.4 locale 同步
+- [x] 15. 测试
+  - [x] 15.1 fork 分支禁用、beta 跟随、detached 回落测试
+  - [x] 15.2 fetch refspec 测试
+  - [x] 15.3 全量回归（见 DONE.md）

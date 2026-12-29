@@ -73,3 +73,22 @@
 - 关闭时保持原行为：使用上方选择的修复模型擦原文。
 - 需要暴露到替换翻译设置区，并同步所有 locale、app_logic 标签映射、server 隐藏键。
 - 未移植 remake 的 `screentone_restore` 网点回填；当前只保证 LaMa-manga 擦原文。
+
+## 2026-12-29 追加：修复 fork 分支误报更新
+用户截图：当前 3.0.5 → 最新 3.0.4，提交 32bb7f4 → a619ca6，落后 36 个。
+
+原因：
+- 桌面 UI 把 `_update_branch` 固定成 `main`，不跟随当前 Git 分支；
+- `fetch_origin` 只执行 `git fetch origin <branch>`，本仓库 origin 的 fetch refspec 很窄，
+  该命令只写 FETCH_HEAD，不刷新 `refs/remotes/origin/<branch>`，导致
+  `remote_commit` / `remote_file` 读到旧引用（a619ca6）；
+- 在非 main/beta 分支（如 fork）上，更新工具会强制 checkout 目标分支并覆盖本地改动，
+  不应自动提示更新。
+
+修复：
+- UI 启动时读取当前分支：detached 按 main 检查；main/beta 用当前分支；
+  其他分支禁用自动/手动更新检查与更新入口，并在关于页显示提示。
+- `fetch_origin` 改为 `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>`，
+  保证比较使用最新远程引用。
+- 新增 update-service 测试覆盖 fork 分支禁用、beta 分支跟随、detached 回落 main、
+  以及 fetch refspec。
