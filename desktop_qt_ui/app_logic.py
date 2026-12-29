@@ -1312,6 +1312,8 @@ class MainAppLogic(QObject):
                     "page_font_consistency": self._t("label_page_font_consistency"),
                     "enable_template_alignment": self._t("label_enable_template_alignment"),
                     "paste_mask_dilation_pixels": self._t("label_paste_mask_dilation_pixels"),
+                    "replace_feature_alignment": self._t("label_replace_feature_alignment"),
+                    "replace_skip_unchanged": self._t("label_replace_skip_unchanged"),
                     "ai_renderer_concurrency": self._t("label_ai_renderer_concurrency"),
                     "direction": self._t("label_direction"),
                     "uppercase": self._t("label_uppercase"),

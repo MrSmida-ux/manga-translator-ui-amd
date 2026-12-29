@@ -133,6 +133,12 @@ class RenderSettings(BaseModel):
     enable_template_alignment: bool = (
         False  # 启用模板匹配对齐（替换翻译模式）- 直接提取翻译图文字
     )
+    replace_feature_alignment: bool = (
+        True  # 替换翻译：用 AKAZE+RANSAC+ECC 单应对齐翻译图/生肉图，失败退回缩放
+    )
+    replace_skip_unchanged: bool = (
+        True  # 替换翻译：跳过两版字形未改动的区域（未翻译拟声词等）
+    )
     paste_mask_dilation_pixels: int = 10  # 粘贴模式蒙版膨胀大小（像素），设为0禁用膨胀
     ai_renderer_concurrency: int = 1
 

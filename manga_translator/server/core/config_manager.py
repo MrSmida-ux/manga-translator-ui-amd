@@ -71,6 +71,8 @@ DEFAULT_ADMIN_SETTINGS = {
         'cli.replace_translation',
         'render.enable_template_alignment',
         'render.paste_mask_dilation_pixels',
+        'render.replace_feature_alignment',
+        'render.replace_skip_unchanged',
         # 翻译器高级配置
         'translator.enable_post_translation_check',
         'translator.post_check_max_retry_attempts',

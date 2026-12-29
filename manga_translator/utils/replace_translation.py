@@ -4,10 +4,11 @@
 功能说明：
 1. 对生肉图执行检测+OCR，过滤低置信度区域
 2. 对翻译图执行检测+OCR，保留子框信息用于断句
-3. 区域匹配：根据尺寸缩放对齐坐标，计算重叠区域
-4. 过滤：移除生肉独有和翻译独有的区域
+3. 区域匹配：优先用 AKAZE + RANSAC + ECC 单应把翻译图区域映射到生肉图，
+   失败时退回按尺寸缩放；再计算重叠区域
+4. 过滤：移除生肉独有和翻译独有的区域；可选跳过两版字形未变的区域
 5. 合并：将翻译图的OCR结果作为translation字段
-6. 可选：模板匹配对齐 - 自动计算中日文图的偏移量并调整文字位置
+6. 可选：直接粘贴模式 - 按单应（无则缩放）把翻译图文字像素贴到生肉图
 
 使用场景：
 - 同一本漫画的不同版本（如修复版/原版）
@@ -30,6 +31,12 @@ import numpy as np
 from ..image_formats import SUPPORTED_IMAGE_EXTENSIONS
 from .generic import Context, dump_image, imwrite_unicode, open_pil_image, save_pil_image
 from .path_manager import TRANSLATED_IMAGES_SUBDIR, get_work_dir
+from .replace_translation_alignment import (
+    estimate_replacement_alignment,
+    filter_unchanged_regions,
+    transform_regions_by_homography,
+    warp_image_by_homography,
+)
 from .textblock import TextBlock
 
 logger = logging.getLogger(__name__)
@@ -367,17 +374,63 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                 logger.info(f"    Original image size: {raw_size[0]}x{raw_size[1]}")
                 logger.info(f"    Translated image size: {trans_size[0]}x{trans_size[1]}")
                 logger.info(f"    Scale factor: x={raw_size[0]/trans_size[0]:.3f}, y={raw_size[1]/trans_size[1]:.3f}")
-                
-                # 将翻译图区域缩放到生肉图尺寸
-                scaled_trans_regions = scale_regions_to_target(trans_regions_filtered, trans_size, raw_size)
-                
+
+                raw_img = getattr(raw_ctx, 'img_rgb', None)
+                trans_img = getattr(translated_ctx, 'img_rgb', None)
+                aligned_trans_img = None
+                alignment_homography = None
+
+                # 翻译图与生肉图可能来自不同扫描（裁边、分辨率、轻微倾斜），
+                # 先尝试特征单应对齐；失败/不可靠时保留原来的按尺寸缩放路径。
+                if bool(getattr(config.render, 'replace_feature_alignment', False)):
+                    if raw_img is not None and trans_img is not None:
+                        alignment_homography = estimate_replacement_alignment(raw_img, trans_img)
+                    else:
+                        logger.warning("    [Alignment] Missing image arrays, keeping scale fallback")
+
+                if alignment_homography is not None:
+                    aligned_trans_regions = transform_regions_by_homography(
+                        trans_regions_filtered, alignment_homography
+                    )
+                    logger.info("    [Alignment] Using feature homography (translated -> raw)")
+                else:
+                    aligned_trans_regions = scale_regions_to_target(
+                        trans_regions_filtered, trans_size, raw_size
+                    )
+                    if bool(getattr(config.render, 'replace_feature_alignment', False)):
+                        logger.info("    [Alignment] Feature alignment unavailable, falling back to size scaling")
+
+                # 只替换两版真正改过的区域：未翻译的拟声词/艺术字保持原样，
+                # 避免擦掉高清生肉原文再贴回低清翻译图的老字。
+                if (
+                    bool(getattr(config.render, 'replace_skip_unchanged', False))
+                    and raw_img is not None
+                    and trans_img is not None
+                ):
+                    if alignment_homography is not None:
+                        aligned_trans_img = warp_image_by_homography(
+                            trans_img, alignment_homography, raw_size
+                        )
+                    elif trans_img.shape[:2] != (raw_size[1], raw_size[0]):
+                        aligned_trans_img = cv2.resize(trans_img, raw_size, interpolation=cv2.INTER_AREA)
+                    else:
+                        aligned_trans_img = trans_img
+                    before_unchanged = len(aligned_trans_regions)
+                    aligned_trans_regions = filter_unchanged_regions(
+                        raw_img, aligned_trans_img, aligned_trans_regions
+                    )
+                    logger.info(
+                        "    [Unchanged] %d -> %d translated regions after skip-unchanged filter",
+                        before_unchanged, len(aligned_trans_regions),
+                    )
+
                 # 执行匹配（使用以小框为基准的重叠率）
-                matches = match_regions(raw_regions_filtered, scaled_trans_regions, iou_threshold=0.3)
+                matches = match_regions(raw_regions_filtered, aligned_trans_regions, iou_threshold=0.3)
                 logger.info(f"    Matching result: {len(matches)} region pairs (overlap ratio >= 0.3, relative to the smaller box)")
-                
+
                 # 创建匹配后的区域（直接使用翻译框用于渲染）
                 matched_regions, matched_raw_indices = create_matched_regions(
-                    raw_regions_filtered, scaled_trans_regions, matches
+                    raw_regions_filtered, aligned_trans_regions, matches
                 )
                 
                 # 用于修复的区域：只使用翻译框对应的生肉框（去重）
@@ -407,7 +460,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                         else:
                             debug_img = debug_img.copy() # BGR/RGB
                         
-                        logger.info(f"    [DEBUG] Original image boxes: {len(raw_regions_filtered)}, translated image boxes: {len(scaled_trans_regions)}, matching pairs: {len(matches)}")
+                        logger.info(f"    [DEBUG] Original image boxes: {len(raw_regions_filtered)}, translated image boxes: {len(aligned_trans_regions)}, matching pairs: {len(matches)}")
                         
                         # 1. 画生肉框 (红色) - 分别绘制每个子框
                         for i, region in enumerate(raw_regions_filtered):
@@ -422,7 +475,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                             cv2.putText(debug_img, f"R{i}", tuple(center), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
 
                         # 2. 画翻译框 (绿色) - 分别绘制每个子框
-                        for i, region in enumerate(scaled_trans_regions):
+                        for i, region in enumerate(aligned_trans_regions):
                             # 将 lines reshape 为 (n_boxes, 4, 2)
                             lines_reshaped = region.lines.reshape(-1, 4, 2)
                             for box in lines_reshaped:
@@ -436,7 +489,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                         # 3. 画匹配线和重叠率 (黄色) - 使用区域中心
                         for raw_idx, trans_idx, overlap in matches:
                             raw_center = raw_regions_filtered[raw_idx].center.astype(int)
-                            trans_center = scaled_trans_regions[trans_idx].center.astype(int)
+                            trans_center = aligned_trans_regions[trans_idx].center.astype(int)
                             
                             cv2.line(debug_img, tuple(raw_center), tuple(trans_center), (0, 255, 255), 2)
                             
@@ -515,6 +568,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     h, w = raw_ctx.img_inpainted.shape[:2]
 
                     # 检查翻译图是否有原始蒙版
+                    translated_mask_is_source_space = False
                     if not hasattr(translated_ctx, 'mask_raw') or translated_ctx.mask_raw is None:
                         logger.warning("  [Warning] No original mask in the translated image, using the original image mask")
                         translated_mask = raw_ctx.mask
@@ -523,6 +577,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                         # 确保蒙版不为空
                         if translated_ctx.mask_raw is not None and translated_ctx.mask_raw.size > 0:
                             translated_mask = translated_ctx.mask_raw.copy()
+                            translated_mask_is_source_space = True
                         else:
                             logger.warning("  [Warning] Translated image mask is empty, using the original image mask")
                             translated_mask = raw_ctx.mask
@@ -530,15 +585,28 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     # 使用直接覆盖方式（在蒙版区域内用翻译图覆盖修复图）
                     result_img = raw_ctx.img_inpainted.copy()
                 
-                    # 确保翻译图和修复图尺寸一致
+                    # 确保翻译图和修复图尺寸一致。有单应时整页 warp（裁边/倾斜也能对上），
+                    # 否则退回原来的 resize 行为。
                     h, w = result_img.shape[:2]
                     trans_img = translated_ctx.img_rgb
-                    if trans_img.shape[:2] != (h, w):
-                        trans_img = cv2.resize(trans_img, (w, h), interpolation=cv2.INTER_LINEAR)
-                
-                    # 缩放蒙版到目标尺寸（如果不同）
-                    if translated_mask.shape[:2] != (h, w):
-                        translated_mask = cv2.resize(translated_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+                    if alignment_homography is not None:
+                        trans_img = warp_image_by_homography(trans_img, alignment_homography, (w, h))
+                        if translated_mask_is_source_space:
+                            translated_mask = warp_image_by_homography(
+                                translated_mask, alignment_homography, (w, h),
+                                is_mask=True, border_value=0,
+                            )
+                        elif translated_mask.shape[:2] != (h, w):
+                            translated_mask = cv2.resize(
+                                translated_mask, (w, h), interpolation=cv2.INTER_NEAREST
+                            )
+                        logger.info("    [Direct paste] Translated image warped with feature homography")
+                    else:
+                        if trans_img.shape[:2] != (h, w):
+                            trans_img = cv2.resize(trans_img, (w, h), interpolation=cv2.INTER_LINEAR)
+                        if translated_mask.shape[:2] != (h, w):
+                            translated_mask = cv2.resize(translated_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+
                 
                     # 确保蒙版是单通道
                     if len(translated_mask.shape) == 3:

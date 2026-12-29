@@ -229,6 +229,10 @@ class RenderConfig(BaseModel):
     """Stroke/border width ratio relative to font size. Default is 0.07 (7%). Set to 0 to disable stroke."""
     enable_template_alignment: bool = False
     """Enable template matching alignment for replace translation mode. Directly extracts text from translated image and pastes to raw image."""
+    replace_feature_alignment: bool = True
+    """Replace translation: align translated and raw pages with AKAZE + RANSAC + ECC before matching regions. Falls back to size scaling when the match is unreliable."""
+    replace_skip_unchanged: bool = True
+    """Replace translation (OCR re-render mode): skip text regions whose glyphs are unchanged between the raw and translated pages, e.g. untranslated sound effects."""
     paste_mask_dilation_pixels: int = 10
     """Mask dilation size in pixels for paste mode. Default is 10. Set to 0 to disable dilation. Actual dilation = pixels // 3 iterations with 3x3 kernel."""
     ai_renderer_concurrency: int = 1
