@@ -1005,6 +1005,38 @@ class MainWindow(FluentWindow):
         """处理窗口关闭事件"""
         if hasattr(self, "main_view") and hasattr(self.main_view, "update_checker"):
             self.main_view.update_checker.stop()
+        # 修复：关闭窗口前保存尚未落盘的编辑，避免直接关窗静默丢失工程数据。
+        if self.editor_controller is not None:
+            try:
+                if self.editor_controller.export_service.has_unsaved_changes():
+                    saved = False
+                    try:
+                        saved = bool(self.editor_controller.save_editor_state())
+                    except Exception:
+                        self.logger.error(
+                            "Failed to save editor state before close", exc_info=True
+                        )
+                    if not saved:
+                        from PyQt6.QtWidgets import QMessageBox
+
+                        reply = show_error_dialog(
+                            self,
+                            "保存失败",
+                            "",
+                            "当前图片的编辑保存失败。\n\n"
+                            "仍要退出并丢弃这些未保存的编辑吗？",
+                            icon=QMessageBox.Icon.Warning,
+                            buttons=QMessageBox.StandardButton.Yes
+                            | QMessageBox.StandardButton.No,
+                            default_button=QMessageBox.StandardButton.No,
+                        )
+                        if reply != QMessageBox.StandardButton.Yes:
+                            event.ignore()
+                            return
+            except Exception:
+                self.logger.error(
+                    "Error while saving editor state before close", exc_info=True
+                )
         unfinished_exports = 0
         if self.editor_controller is not None:
             unfinished_exports = (
