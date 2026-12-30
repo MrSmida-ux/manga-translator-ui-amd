@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsView
 from qfluentwidgets import Action, RoundMenu
 
 from editor.image_utils import image_like_to_rgb_array
-from editor.mask_region import normalize_mask_for_shape
+from editor.mask_region import local_rect_from_quad, normalize_mask_for_shape
 from services import get_config_service
 
 from .graphics_items import RegionTextItem
@@ -56,18 +56,86 @@ class GraphicsViewInputMixin:
         self._update_cursor()
         self._emit_view_state_changed()
 
+    def _scroll_canvas_vertically(
+        self, event, angle_delta: int, pixel_delta: int = 0
+    ) -> None:
+        """按滚轮步进垂直滚动画布；若无滚动条（如轻量单测桩）则退回父类处理。"""
+        vbar = self.verticalScrollBar() if hasattr(self, "verticalScrollBar") else None
+        viewport = self.viewport() if hasattr(self, "viewport") else None
+        if vbar is None or viewport is None:
+            super().wheelEvent(event)
+            return
+
+        if pixel_delta != 0:
+            vbar.setValue(vbar.value() - int(pixel_delta))
+            event.accept()
+            return
+
+        vp_h = max(1, int(viewport.height()))
+        step_px = max(96.0, float(vp_h) * 0.16)
+        delta_px = int(round((float(angle_delta) / 120.0) * step_px))
+        if delta_px == 0:
+            delta_px = 1 if angle_delta > 0 else -1
+        vbar.setValue(vbar.value() - delta_px)
+        event.accept()
+
     def wheelEvent(self, event):
         angle_delta = event.angleDelta()
         delta_y = int(angle_delta.y())
         delta_x = int(angle_delta.x())
-        if delta_y == 0 and delta_x == 0 and hasattr(event, "pixelDelta"):
+        pixel_y = 0
+        pixel_x = 0
+        if hasattr(event, "pixelDelta"):
             pixel_delta = event.pixelDelta()
             pixel_y = int(pixel_delta.y())
             pixel_x = int(pixel_delta.x())
-            if pixel_y != 0 and abs(pixel_y) >= abs(pixel_x):
-                delta_y = pixel_y
 
-        if delta_y == 0:
+        modifiers = (
+            event.modifiers()
+            if hasattr(event, "modifiers")
+            else Qt.KeyboardModifier.NoModifier
+        )
+        alt_pressed = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+        long_strip_mode = bool(getattr(self, "_long_strip_mode", False))
+
+        # 普通模式：裸滚轮缩放，Alt+滚轮垂直滚动；
+        # 长条模式：裸滚轮垂直滚动，Alt+滚轮缩放（避免抢占 Ctrl+滚轮 调字号）。
+        want_zoom = (not long_strip_mode and not alt_pressed) or (
+            long_strip_mode and alt_pressed
+        )
+
+        if not want_zoom:
+            if alt_pressed:
+                # Windows/Qt 下按住 Alt 滚动纵轮常被映射为横向 delta_x，统一兜底读取
+                scroll_pixel = pixel_y if pixel_y != 0 else pixel_x
+                scroll_angle = delta_y if delta_y != 0 else delta_x
+                if scroll_pixel != 0 or scroll_angle != 0:
+                    self._scroll_canvas_vertically(event, scroll_angle, scroll_pixel)
+                    return
+                super().wheelEvent(event)
+                return
+
+            # 长条模式裸滚轮：触控板像素级滚动或横向滚动交给 Qt 原生处理（保留惯性），
+            # 鼠标有级纵轮按视口比例加速垂直滚动，浏览长条更跟手。
+            if pixel_y != 0 or (delta_y == 0 and (delta_x != 0 or pixel_x != 0)):
+                super().wheelEvent(event)
+                return
+            if delta_y != 0:
+                self._scroll_canvas_vertically(event, delta_y, 0)
+                return
+            super().wheelEvent(event)
+            return
+
+        zoom_delta = delta_y
+        if zoom_delta == 0:
+            if alt_pressed and delta_x != 0:
+                zoom_delta = delta_x
+            elif pixel_y != 0 and abs(pixel_y) >= abs(pixel_x):
+                zoom_delta = pixel_y
+            elif alt_pressed and pixel_x != 0:
+                zoom_delta = pixel_x
+
+        if zoom_delta == 0:
             # 横向滚轮/触摸板：不是缩放手势，交回默认处理
             super().wheelEvent(event)
             return
@@ -78,7 +146,7 @@ class GraphicsViewInputMixin:
             return
 
         zoom_in_factor = 1.15
-        steps = max(-1.0, min(1.0, delta_y / 120.0))
+        steps = max(-1.0, min(1.0, zoom_delta / 120.0))
         self._apply_zoom(zoom_in_factor ** steps)
         event.accept()
 
@@ -126,13 +194,18 @@ class GraphicsViewInputMixin:
 
         self._end_hand_scroll()
 
-    # ------------------------- 中键平移（对称合成左键） -------------------------
+    # ------------------------- 中键 / 空格+左键平移（对称合成左键） -------------------------
 
-    def _begin_hand_scroll(self, event):
-        """中键按下：切 ScrollHandDrag 并合成左键 press 喂给 QGraphicsView。"""
+    def _begin_hand_scroll(
+        self,
+        event,
+        trigger_button: Qt.MouseButton = Qt.MouseButton.MiddleButton,
+    ):
+        """中键或空格+左键按下：切 ScrollHandDrag 并合成左键 press 喂给 QGraphicsView。"""
         if self._hand_scroll_active:
             return
         self._hand_scroll_active = True
+        self._hand_scroll_button = trigger_button
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         press = QMouseEvent(
             QEvent.Type.MouseButtonPress,
@@ -143,6 +216,7 @@ class GraphicsViewInputMixin:
             event.modifiers(),
         )
         super().mousePressEvent(press)
+        self._update_cursor()
 
     def _end_hand_scroll(self, event=None):
         """与 _begin_hand_scroll 对称：合成左键 release 喂给 QGraphicsView，
@@ -150,6 +224,7 @@ class GraphicsViewInputMixin:
         if not self._hand_scroll_active:
             return
         self._hand_scroll_active = False
+        self._hand_scroll_button = None
         if event is not None:
             position = event.position()
             global_position = event.globalPosition()
@@ -169,17 +244,46 @@ class GraphicsViewInputMixin:
         )
         super().mouseReleaseEvent(release)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self._update_cursor()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape and self._has_active_interaction():
             self._cancel_active_interaction(commit=False)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Space:
+            if event.isAutoRepeat():
+                event.accept()
+                return
+            if not self._has_active_interaction():
+                self._space_pan_key_down = True
+                self._update_cursor()
+            event.accept()
+            return
         super().keyPressEvent(event)
 
+    def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key.Key_Space:
+            if event.isAutoRepeat():
+                event.accept()
+                return
+            self._space_pan_key_down = False
+            if (
+                self._hand_scroll_active
+                and self._hand_scroll_button == Qt.MouseButton.LeftButton
+            ):
+                self._end_hand_scroll()
+            else:
+                self._update_cursor()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
+
     def focusOutEvent(self, event):
-        # 模态框/窗口失活/焦点转移都会吞掉后续 release：统一丢弃进行中交互
+        # 模态框/窗口失活/焦点转移都会吞掉后续 release：统一丢弃进行中交互与空格平移态
+        self._space_pan_key_down = False
         self._cancel_active_interaction(commit=False)
+        self._update_cursor()
         super().focusOutEvent(event)
 
     def mousePressEvent(self, event):
@@ -187,6 +291,15 @@ class GraphicsViewInputMixin:
             self.editor_view.force_save_property_panel_edits()
 
         self.setFocus()
+
+        if (
+            getattr(self, "_space_pan_key_down", False)
+            and event.button() == Qt.MouseButton.LeftButton
+            and not self._has_active_interaction()
+        ):
+            self._begin_hand_scroll(event, trigger_button=Qt.MouseButton.LeftButton)
+            event.accept()
+            return
 
         # 点按命中目标不是贴片（文本框/空白等）时，隐藏贴片选中手柄
         if hasattr(self, "clear_paste_overlay_selection_for_press"):
@@ -298,7 +411,9 @@ class GraphicsViewInputMixin:
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton and self._hand_scroll_active:
+        if self._hand_scroll_active and event.button() == (
+            getattr(self, "_hand_scroll_button", None) or Qt.MouseButton.MiddleButton
+        ):
             self._end_hand_scroll(event)
             event.accept()
             return
@@ -976,6 +1091,16 @@ class GraphicsViewInputMixin:
             self._update_cursor()
 
     def _update_cursor(self):
+        if getattr(self, "_hand_scroll_active", False):
+            cursor = QCursor(Qt.CursorShape.ClosedHandCursor)
+            self.setCursor(cursor)
+            self.viewport().setCursor(cursor)
+            return
+        if getattr(self, "_space_pan_key_down", False):
+            cursor = QCursor(Qt.CursorShape.OpenHandCursor)
+            self.setCursor(cursor)
+            self.viewport().setCursor(cursor)
+            return
         if self._active_tool in [
             "pen",
             "eraser",
@@ -1051,23 +1176,62 @@ class GraphicsViewInputMixin:
     def zoom_out(self):
         self._apply_zoom(1 / 1.15)
 
+    def fit_to_width_top(self):
+        """长条漫模式适配：按视口宽度缩放并定位到图片顶部。"""
+        if self._image_item is None:
+            return
+        img_rect = self._image_item.sceneBoundingRect()
+        vp = self.viewport()
+        vp_w = vp.width() if vp is not None else 0
+        vp_h = vp.height() if vp is not None else 0
+        if (
+            not img_rect.isValid()
+            or img_rect.width() <= 0
+            or img_rect.height() <= 0
+            or vp_w <= 0
+            or vp_h <= 0
+        ):
+            self.fitInView(self._image_item, Qt.AspectRatioMode.KeepAspectRatio)
+            self._update_cursor()
+            self._emit_view_state_changed()
+            return
+
+        # 预留竖向滚动条与左右留白，避免适宽后出现多余横向滚动条
+        usable_w = max(1.0, float(vp_w) * 0.92)
+        fit_width_scale = usable_w / float(img_rect.width())
+        max_auto_scale = min(self.MAX_VIEW_SCALE, 2.0)
+        target_scale = min(max(fit_width_scale, self.MIN_VIEW_SCALE), max_auto_scale)
+
+        self.resetTransform()
+        self.scale(target_scale, target_scale)
+
+        scaled_h = float(img_rect.height()) * target_scale
+        if scaled_h <= float(vp_h):
+            target_y = img_rect.center().y()
+        else:
+            top_pad_scene = min(24.0 / target_scale, float(img_rect.height()) * 0.05)
+            target_y = (
+                img_rect.top()
+                + (float(vp_h) / (2.0 * target_scale))
+                - top_pad_scene
+            )
+        self.centerOn(img_rect.center().x(), target_y)
+        self._update_cursor()
+        self._emit_view_state_changed()
+
     @pyqtSlot()
     def fit_to_window(self):
-        if self._image_item:
-            self.fitInView(self._image_item, Qt.AspectRatioMode.KeepAspectRatio)
-            self._emit_view_state_changed()
-
-    def contextMenuEvent(self, event):
-        # 仿制印章模式下右键用于取样，完全屏蔽右键菜单
-        if self._active_tool == "clone":
-            event.accept()
+        if self._image_item is None:
             return
-        # menu.exec 会抓走鼠标，进行中交互的 release 必然丢失：先统一丢弃
-        self._cancel_active_interaction(commit=False)
-        selected_regions = self.model.get_selection()
-        selection_count = len(selected_regions)
-        menu = RoundMenu(parent=self)
+        if getattr(self, "_long_strip_mode", False):
+            self.fit_to_width_top()
+            return
+        self.fitInView(self._image_item, Qt.AspectRatioMode.KeepAspectRatio)
+        self._update_cursor()
+        self._emit_view_state_changed()
 
+    def _populate_context_menu(self, menu, selected_regions) -> None:
+        selection_count = len(selected_regions)
         translate = getattr(self.editor_view, "_t", lambda key, **kwargs: key)
 
         def add_item(text: str, slot):
@@ -1085,9 +1249,34 @@ class GraphicsViewInputMixin:
             )
             menu.addSeparator()
 
+            add_item(
+                f"🧽 {translate('Erase Text in Region')}",
+                self._erase_text_in_selected_regions,
+            )
+            add_item(
+                f"🖌️ {translate('Mask Whole Region Box')}",
+                self._mask_selected_region_boxes,
+            )
+            menu.addSeparator()
+
             add_item(f"📋 {translate('Copy Region')}", self._copy_selected_region)
             if selection_count == 1:
                 add_item(f"🎨 {translate('Paste Style')}", self._paste_region_style)
+
+            has_rect, has_perspective = self.get_selected_perspective_state()
+            if has_rect or has_perspective:
+                menu.addSeparator()
+                if has_rect:
+                    add_item(
+                        f"📐 {translate('Convert Text Box to Perspective')}",
+                        self._convert_selected_to_perspective,
+                    )
+                if has_perspective:
+                    add_item(
+                        f"⬜ {translate('Reset Text Box to Rectangle')}",
+                        self._reset_selected_to_rect,
+                    )
+
             menu.addSeparator()
 
             add_item(
@@ -1100,7 +1289,34 @@ class GraphicsViewInputMixin:
             menu.addSeparator()
             add_item(f"🔄 {translate('Refresh View')}", self._refresh_view)
 
+    def contextMenuEvent(self, event):
+        # 仿制印章模式下右键用于取样，完全屏蔽右键菜单
+        if self._active_tool == "clone":
+            event.accept()
+            return
+        # menu.exec 会抓走鼠标，进行中交互的 release 必然丢失：先统一丢弃
+        self._cancel_active_interaction(commit=False)
+        selected_regions = self.model.get_selection()
+        menu = RoundMenu(parent=self)
+        self._populate_context_menu(menu, selected_regions)
         menu.exec(event.globalPos())
+
+    def _convert_selected_to_perspective(self):
+        if not self.convert_selected_to_perspective():
+            return
+        translate = getattr(self.editor_view, "_t", lambda key, **kwargs: key)
+        get_toast = getattr(self.controller, "get_toast_manager", None)
+        toast_manager = get_toast() if callable(get_toast) else None
+        if toast_manager is not None:
+            toast_manager.show_info(
+                translate(
+                    "Perspective warp active: drag the 4 diamond corners freely; right-click to reset to rectangle"
+                ),
+                2800,
+            )
+
+    def _reset_selected_to_rect(self):
+        self.reset_selected_to_rect()
 
     def _ocr_selected_regions(self):
         selected_regions = self.model.get_selection()
@@ -1116,6 +1332,16 @@ class GraphicsViewInputMixin:
         selected_regions = self.model.get_selection()
         if selected_regions and self.controller:
             self.controller.copy_regions(selected_regions)
+
+    def _erase_text_in_selected_regions(self):
+        selected_regions = self.model.get_selection()
+        if selected_regions and self.controller:
+            self.controller.erase_text_in_regions(selected_regions)
+
+    def _mask_selected_region_boxes(self):
+        selected_regions = self.model.get_selection()
+        if selected_regions and self.controller:
+            self.controller.mask_whole_regions(selected_regions)
 
     def _paste_region_style(self):
         selected_regions = self.model.get_selection()
@@ -1221,12 +1447,13 @@ class GraphicsViewInputMixin:
 
             half_width = rect_width / 2
             half_height = rect_height / 2
-            relative_points = [
+            unrotated_relative_points = [
                 (-half_width, -half_height),
                 (half_width, -half_height),
                 (half_width, half_height),
                 (-half_width, half_height),
             ]
+            relative_points = list(unrotated_relative_points)
 
             if template_angle != 0:
                 import math
@@ -1249,18 +1476,35 @@ class GraphicsViewInputMixin:
                 image_point = inverse_transform.map(point)
                 image_points.append([image_point.x(), image_point.y()])
 
+            if template_angle != 0:
+                unrotated_image_points = []
+                for x, y in unrotated_relative_points:
+                    img_pt = inverse_transform.map(
+                        QPointF(rect_center_x + x, rect_center_y + y)
+                    )
+                    unrotated_image_points.append([img_pt.x(), img_pt.y()])
+            else:
+                unrotated_image_points = image_points
+
             center_scene = QPointF(rect_center_x, rect_center_y)
             center_image = inverse_transform.map(center_scene)
             cx, cy = center_image.x(), center_image.y()
 
             xs = [p[0] for p in image_points]
             ys = [p[1] for p in image_points]
-            white_frame_rect_local = [
-                min(xs) - cx,
-                min(ys) - cy,
-                max(xs) - cx,
-                max(ys) - cy,
-            ]
+            # white_frame_rect_local 存的是「未旋转的局部矩形」：显示和整框涂抹
+            # 都会再按 angle 旋转一次。这里若写旋转后四角的外接框，90° 模板下
+            # 80×40 的框会被存成 40×80，再转一次变成 80×40，与用户刚画的框、
+            # 与下面写入 lines 的多边形都不一致。
+            local_rect = local_rect_from_quad(image_points)
+            if local_rect is None:
+                local_rect = [
+                    min(xs) - cx,
+                    min(ys) - cy,
+                    max(xs) - cx,
+                    max(ys) - cy,
+                ]
+            white_frame_rect_local = local_rect
             box_w = max(xs) - min(xs)
             box_h = max(ys) - min(ys)
             inferred_direction = "vertical" if box_h > box_w else "horizontal"
@@ -1321,8 +1565,8 @@ class GraphicsViewInputMixin:
                 "texts": [""],
                 "translation": "",
                 "translation_raw": "",
-                "polygons": [image_points],
-                "lines": [image_points],
+                "polygons": [unrotated_image_points],
+                "lines": [unrotated_image_points],
                 "white_frame_rect_local": white_frame_rect_local,
                 "has_custom_white_frame": True,
                 "center": [cx, cy],

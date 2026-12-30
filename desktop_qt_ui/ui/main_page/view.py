@@ -24,6 +24,8 @@ from ui.main_page.pages.about_page import (
     _open_about_directory,
     _open_about_url,
     create_about_page,
+    detect_initial_update_branch,
+    format_branch_label,
     refresh_about_page_texts,
     set_about_update_status,
     show_update_dialog,
@@ -162,7 +164,7 @@ class MainView(QObject):
         self._latest_update_info: UpdateInfo | None = None
         self._current_branch_name = ""
         self._update_check_supported = True
-        self._update_branch = "main"
+        self._update_branch = detect_initial_update_branch()
         self._resolve_update_branch()
         self.update_checker = UpdateChecker(self)
         self.update_checker.check_finished.connect(self._on_update_check_finished)
@@ -296,7 +298,13 @@ class MainView(QObject):
     def _on_update_check_finished(self, info: UpdateInfo):
         self._latest_update_info = info
         if info.is_update_available:
-            if info.commits_behind > 0:
+            if info.is_branch_switch:
+                self._set_about_update_status(
+                    "Branch Switch Available Status",
+                    branch=format_branch_label(self._t, info.target_branch),
+                    version=info.latest_version,
+                )
+            elif info.commits_behind > 0:
                 self._set_about_update_status(
                     "Commit Update Available Status", count=info.commits_behind
                 )
@@ -321,13 +329,18 @@ class MainView(QObject):
 
     def start_update_maintenance(self) -> bool:
         """Launch the existing packaging/launch.py maintenance workflow."""
-        if not self._update_check_supported:
+        if not getattr(self, "_update_check_supported", True):
             self._set_about_update_status(
                 "Update Check Disabled on This Branch",
-                branch=self._current_branch_name or "unknown",
+                branch=getattr(self, "_current_branch_name", "") or "unknown",
             )
             return False
-        started = launch_update_maintenance(self._update_branch)
+        target_branch = (
+            self._latest_update_info.target_branch
+            if self._latest_update_info and self._latest_update_info.target_branch
+            else self._update_branch
+        )
+        started = launch_update_maintenance(target_branch)
         if started:
             self._set_about_update_status("Update Process Started")
             parent = self._dialog_parent()

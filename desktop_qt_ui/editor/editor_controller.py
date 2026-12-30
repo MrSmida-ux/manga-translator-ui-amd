@@ -291,6 +291,10 @@ class EditorController(QObject):
     def shutdown(self) -> None:
         """Stop cancellable editor work, then drain the durable export queue."""
         try:
+            self.inpaint_service.clear_inpaint_feedback()
+        except Exception as e:
+            self.logger.warning(f"Editor inpaint feedback cleanup failed: {e}")
+        try:
             self.document_service.shutdown()
         except Exception as e:
             self.logger.warning(f"Editor document service shutdown failed: {e}")
@@ -558,7 +562,8 @@ class EditorController(QObject):
                 document_service.invalidate_prefetched_document(outcome.source_path)
         if outcome.success:
             if outcome.generated_artifact is not None:
-                self.model.install_inpaint_artifact(outcome.generated_artifact)
+                if self.model.install_inpaint_artifact(outcome.generated_artifact):
+                    self.inpaint_service.clear_inpaint_feedback()
             if not outcome.automatic and toast_manager is not None:
                 toast_manager.show_success(
                     f"导出成功\n{outcome.output_path}",
@@ -1805,6 +1810,14 @@ class EditorController(QObject):
 
         # 清除选择
         self.model.set_selection([])
+
+    def erase_text_in_regions(self, region_indices: list) -> bool:
+        """抹字：把选中区域的原文文字区并入蒙版，交给修复模型擦除。"""
+        return self.inpaint_service.mask_regions(region_indices, whole_box=False)
+
+    def mask_whole_regions(self, region_indices: list) -> bool:
+        """整框涂抹：把选中区域的当前白框区域（含旋转框与透视框）整块并入蒙版。"""
+        return self.inpaint_service.mask_regions(region_indices, whole_box=True)
 
     @staticmethod
     def _copy_mask(mask):

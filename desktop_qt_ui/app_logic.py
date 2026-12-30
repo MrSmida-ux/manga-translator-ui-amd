@@ -1289,6 +1289,7 @@ class MainAppLogic(QObject):
                     "solid_fill_pure_bubbles": self._t("label_solid_fill_pure_bubbles"),
                     "per_block_inpainting": self._t("label_per_block_inpainting"),
                     "blur_radius": self._t("label_blur_radius"),
+                    "flux2_klein_steps": self._t("label_flux2_klein_steps"),
                     "renderer": self._t("label_renderer"),
                     "font_family": self._t("label_font_family"),
                     "outside_bubble_font_family": self._t("label_outside_bubble_font_family"),
@@ -3169,6 +3170,7 @@ class TranslationWorker(QObject):
                 'format': output_format,
                 'overwrite': self.config_dict.get('cli', {}).get('overwrite', True),
                 'input_folders': input_folders,
+                'context_groups': dict(self.file_to_folder_map),
                 'save_to_source_dir': self.config_dict.get('cli', {}).get('save_to_source_dir', False)
             }
 
