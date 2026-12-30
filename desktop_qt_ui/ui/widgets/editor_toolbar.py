@@ -139,6 +139,7 @@ class EditorToolbar(CardWidget):
 
     save_requested = pyqtSignal()
     export_requested = pyqtSignal()
+    save_and_export_requested = pyqtSignal()
     resume_current_page_requested = pyqtSignal()
     resume_all_detected_requested = pyqtSignal()
     undo_requested = pyqtSignal()
@@ -274,6 +275,12 @@ class EditorToolbar(CardWidget):
         self.export_button.setText(self._t("Export Image"))
         self.export_button.clicked.connect(self.export_requested)
         layout.addWidget(self.export_button)
+
+        self.save_and_export_button = PushButton()
+        self.save_and_export_button.setIcon(FIF.SAVE_AS)
+        self.save_and_export_button.setText(self._t("Save and Export"))
+        self.save_and_export_button.clicked.connect(self.save_and_export_requested)
+        layout.addWidget(self.save_and_export_button)
 
         self.resume_translate_button = DropDownPushButton()
         self.resume_translate_button.setIcon(FIF.PLAY)
@@ -932,6 +939,8 @@ class EditorToolbar(CardWidget):
         self._export_enabled = bool(enabled)
         self.save_button.setEnabled(self._export_enabled)
         self.export_button.setEnabled(self._export_enabled)
+        if hasattr(self, "save_and_export_button"):
+            self.save_and_export_button.setEnabled(self._export_enabled)
 
     def update_resume_translate_state(
         self,
@@ -980,6 +989,8 @@ class EditorToolbar(CardWidget):
         self.arrange_button.setText(self._t("Arrange"))
         self.save_button.setText(self._t("Save"))
         self.export_button.setText(self._t("Export Image"))
+        if hasattr(self, "save_and_export_button"):
+            self.save_and_export_button.setText(self._t("Save and Export"))
         self._update_fit_window_hint()
         set_hover_hint(self.long_strip_mode_button, self._t("Long-Strip Mode"))
         self.opacity_label.setText(self._t("Original Image Opacity:"))

@@ -1950,8 +1950,13 @@ class EditorController(QObject):
     def export_image(
         self,
         automatic: bool = False,
+        save_first: bool = False,
     ):
         self.commit_pending_edits()
+        if save_first:
+            return self.export_service.export_image(
+                automatic=automatic, save_first=True
+            )
         return self.export_service.export_image(automatic=automatic)
 
     @pyqtSlot(str)

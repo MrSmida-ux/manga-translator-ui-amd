@@ -247,16 +247,21 @@ class EditorControllerExportService:
     def export_image(
         self,
         automatic: bool = False,
+        save_first: bool = False,
     ) -> Optional[concurrent.futures.Future]:
         source_path = self.model.get_source_image_path()
         if not source_path:
             return self._reject_export("导出失败：当前图片没有来源路径")
         source_path = os.path.abspath(source_path)
 
-        # 手动导出图片时，如果有未保存的编辑，提示用户是否先保存工程数据
+        # 「保存并导出」：先静默保存工程数据，再直接导出，不弹提示。
+        # 普通手动导出：如果有未保存的编辑，提示用户是否先保存工程数据
         # （JSON + 修复图）。导出只渲染当前内存快照，不保存的话关掉程序后
         # 编辑视图会回退到旧版本。
-        if not automatic and self.has_unsaved_changes():
+        if save_first:
+            if not self.save_editor_state():
+                return None
+        elif not automatic and self.has_unsaved_changes():
             action = self._ask_export_unsaved_action()
             if action == "cancel":
                 return None
@@ -307,7 +312,8 @@ class EditorControllerExportService:
                 self.logger.error(
                     "Failed to show unsaved export dialog", exc_info=True
                 )
-        return "save"
+        # 无法弹窗时退回旧行为：不保存，直接导出当前内存快照
+        return "discard"
 
     def _reject_export(self, message: str):
         toast_manager = self.controller.get_toast_manager()

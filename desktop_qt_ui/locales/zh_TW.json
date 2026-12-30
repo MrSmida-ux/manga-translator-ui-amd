@@ -635,6 +635,7 @@
   "Symbol: Full-width space": "全形空格",
   "Back": "返回",
   "Export Image": "匯出圖片",
+  "Save and Export": "儲存並匯出",
   "Export current rendered image": "匯出目前渲染的圖片",
   "Save JSON": "儲存JSON",
   "Save translation data to JSON file": "儲存翻譯資料到JSON檔案",

@@ -639,6 +639,7 @@
   "Symbol: Full-width space": "Espace pleine chasse",
   "Back": "Retour",
   "Export Image": "Exporter l'image",
+  "Save and Export": "Enregistrer et exporter",
   "Export current rendered image": "Exporter l'image rendue actuelle",
   "Save JSON": "Enregistrer le JSON",
   "Save translation data to JSON file": "Enregistrer les données de traduction dans un fichier JSON",

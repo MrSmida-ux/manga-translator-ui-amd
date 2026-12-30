@@ -19,6 +19,9 @@ class _History:
     def mark_clean(self):
         self.clean = True
 
+    def is_clean(self) -> bool:
+        return self.clean
+
 
 class _Model:
     def __init__(

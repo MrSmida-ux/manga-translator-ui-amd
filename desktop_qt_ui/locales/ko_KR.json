@@ -634,6 +634,7 @@
   "Symbol: Full-width space": "전각 공백",
   "Back": "뒤로",
   "Export Image": "이미지 내보내기",
+  "Save and Export": "저장 후 내보내기",
   "Export current rendered image": "현재 렌더링된 이미지 내보내기",
   "Save JSON": "JSON 저장",
   "Save translation data to JSON file": "번역 데이터를 JSON 파일로 저장",

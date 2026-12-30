@@ -569,6 +569,12 @@ class EditorView(QWidget):
             self.rich_text_editor.flush_pending_changes()
         return self.controller.export_image()
 
+    def save_and_export_image(self):
+        """保存当前编辑器工程数据并导出渲染图片（不弹保存提示）。"""
+        if self.rich_text_editor is not None:
+            self.rich_text_editor.flush_pending_changes()
+        return self.controller.export_image(save_first=True)
+
     def _collect_detected_page_paths(self) -> list[str]:
         """收集编辑器文件列表中处于「已检测」状态的原图路径（保持顺序去重）。"""
         import os
@@ -1130,6 +1136,7 @@ class EditorView(QWidget):
         for signal, slot in (
             (self.toolbar.save_requested, self.save_editor_state),
             (self.toolbar.export_requested, self.export_image),
+            (self.toolbar.save_and_export_requested, self.save_and_export_image),
             (
                 self.toolbar.resume_current_page_requested,
                 self._on_resume_current_page_requested,

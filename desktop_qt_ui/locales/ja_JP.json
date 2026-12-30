@@ -634,6 +634,7 @@
   "Symbol: Full-width space": "全角スペース",
   "Back": "戻る",
   "Export Image": "画像をエクスポート",
+  "Save and Export": "保存してエクスポート",
   "Export current rendered image": "現在のレンダリング画像をエクスポート",
   "Save JSON": "JSONを保存",
   "Save translation data to JSON file": "翻訳データをJSONファイルに保存",
