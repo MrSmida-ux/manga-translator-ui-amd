@@ -178,8 +178,10 @@ def _get_models() -> Optional[tuple[Any, Any]]:
             try:
                 import hanlp
 
-                _tokenizer = hanlp.load(COARSE_MODEL_DIR)
-                _parser = hanlp.load(CONSTITUENCY_MODEL_DIR)
+                # 语义断句模型体积很小，固定在 CPU 上运行：渲染线程按需加载时不会与
+                # GPU 上的修复/OCR 模型并发占用同一设备（Windows + ROCm 下会触发原生崩溃）。
+                _tokenizer = hanlp.load(COARSE_MODEL_DIR, devices=-1)
+                _parser = hanlp.load(CONSTITUENCY_MODEL_DIR, devices=-1)
             finally:
                 tokenization_bert.WordPiece = wordpiece_model
         except Exception as exc:

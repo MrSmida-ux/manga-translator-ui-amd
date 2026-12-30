@@ -27,6 +27,12 @@ os.environ.setdefault('TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL', '1')
 os.environ.setdefault('MIOPEN_FIND_MODE', 'FAST')
 os.environ.setdefault('MIOPEN_LOG_LEVEL', '3')
 
+# Windows + transformers 5.x: 异步多线程权重加载会在 ROCm/Windows 上偶发 0xC0000005
+# （transformers.core_model_loading._materialize_copy → torch.storage.__getitem__）。
+# 默认关闭为同步加载，权重仍按原 dtype 直接上 GPU，不影响推理性能；可用环境变量或 .env 覆盖。
+if sys.platform == 'win32':
+    os.environ.setdefault('HF_DEACTIVATE_ASYNC_LOAD', '1')
+
 # 允许桌面端加载解码后超过 Qt 默认 256 MiB 限制的长图。
 os.environ.setdefault('QT_IMAGEIO_MAXALLOC', '1024')
 

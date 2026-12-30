@@ -82,7 +82,7 @@
   "inpainter": {
     "inpainter": "lama_large",
     "inpainting_size": 2048,
-    "inpainting_precision": "fp32",
+    "inpainting_precision": "bf16",
     "force_use_torch_inpainting": false,
     "solid_fill_pure_bubbles": false,
     "per_block_inpainting": false,
@@ -155,7 +155,7 @@
     "template": false,
     "save_quality": 100,
     "batch_size": 3,
-    "batch_concurrent": false,
+    "batch_concurrent": true,
     "generate_and_export": false,
     "colorize_only": false,
     "upscale_only": false,
