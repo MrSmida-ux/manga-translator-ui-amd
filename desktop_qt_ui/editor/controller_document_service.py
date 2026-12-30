@@ -413,14 +413,14 @@ class EditorControllerDocumentService:
         except Exception:
             return False
 
-    def _ask_unsaved_action(self) -> str:
+    def _ask_unsaved_action(self, message: str | None = None) -> str:
         """弹未保存编辑对话框，返回 save/discard/cancel。"""
         dialog_parent = (
             self.view if self.view is not None else QApplication.activeWindow()
         )
         dialog = Dialog(
             "未保存的编辑",
-            "当前图片有未保存的编辑\n\n保存工程数据后再切换图片。",
+            message or "当前图片有未保存的编辑\n\n保存工程数据后再切换图片。",
             dialog_parent,
         )
         dialog.setTitleBarVisible(True)

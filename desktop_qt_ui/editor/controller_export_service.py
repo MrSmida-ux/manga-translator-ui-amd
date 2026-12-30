@@ -253,11 +253,14 @@ class EditorControllerExportService:
             return self._reject_export("导出失败：当前图片没有来源路径")
         source_path = os.path.abspath(source_path)
 
-        # 手动导出图片前先落盘工程数据（JSON + 修复图）。
-        # 导出只渲染当前内存快照，若不先保存，用户"导出后直接关程序"会丢失
-        # 自上次保存以来新增/修改的区，编辑视图回退到旧版本。
+        # 手动导出图片时，如果有未保存的编辑，提示用户是否先保存工程数据
+        # （JSON + 修复图）。导出只渲染当前内存快照，不保存的话关掉程序后
+        # 编辑视图会回退到旧版本。
         if not automatic and self.has_unsaved_changes():
-            if not self.save_editor_state():
+            action = self._ask_export_unsaved_action()
+            if action == "cancel":
+                return None
+            if action == "save" and not self.save_editor_state():
                 return None
 
         try:
@@ -292,6 +295,19 @@ class EditorControllerExportService:
         except Exception as e:
             self.logger.error(f"Error during export request: {e}", exc_info=True)
             return self._reject_export(f"导出快照创建失败：{e}")
+
+    def _ask_export_unsaved_action(self) -> str:
+        """导出前询问是否保存未保存的编辑，返回 save/discard/cancel。"""
+        document_service = getattr(self.controller, "document_service", None)
+        ask = getattr(document_service, "_ask_unsaved_action", None)
+        if callable(ask):
+            try:
+                return ask("当前图片有未保存的编辑\n\n导出前要保存工程数据吗？")
+            except Exception:
+                self.logger.error(
+                    "Failed to show unsaved export dialog", exc_info=True
+                )
+        return "save"
 
     def _reject_export(self, message: str):
         toast_manager = self.controller.get_toast_manager()
