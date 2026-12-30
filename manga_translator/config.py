@@ -397,6 +397,18 @@ class DetectorConfig(BaseModel):
 class InpainterConfig(BaseModel):
     model_config = ConfigDict(validate_assignment=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_inpainter_name(cls, data: Any):
+        """Map the removed ``lama_large_512px`` option to its current name."""
+        if isinstance(data, dict) and data.get("inpainter") in {
+            "lama_large_512px",
+            "lama_large_512",
+        }:
+            data = dict(data)
+            data["inpainter"] = "lama_large"
+        return data
+
     inpainter: Inpainter = Inpainter.lama_large
     """Inpainting model to use"""
     inpainting_size: int = 2048

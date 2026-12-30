@@ -32,15 +32,63 @@ import numpy as np
 from ..image_formats import SUPPORTED_IMAGE_EXTENSIONS
 from .generic import Context, dump_image, imwrite_unicode, open_pil_image, save_pil_image
 from .path_manager import TRANSLATED_IMAGES_SUBDIR, get_work_dir
+from .replace_erase import build_replace_erase_mask
 from .replace_translation_alignment import (
     estimate_replacement_alignment,
     filter_unchanged_regions,
+    filter_unchanged_text_matches,
     transform_regions_by_homography,
     warp_image_by_homography,
 )
 from .textblock import TextBlock
 
 logger = logging.getLogger(__name__)
+
+
+async def _prepare_replace_erase_mask(
+    translator,
+    config,
+    raw_ctx,
+    inpaint_regions,
+    use_lama_manga: bool = False,
+) -> None:
+    """Build the replace-translation-only erase mask.
+
+    Unlike ``_prepare_replace_inpaint_mask`` (MTU's generic fit_text/CRF path),
+    this consumes the detector's pixel mask directly, limits it to the matched
+    raw regions, and applies remake/Koharu-style cleanup (ink snap, hole/box
+    fill, speck/edge cleanup, bounded dilation).
+    """
+    detector_cfg = getattr(config, 'detector', None)
+    try:
+        threshold = float(getattr(detector_cfg, 'text_threshold', 0.3) or 0.3)
+    except Exception:
+        threshold = 0.3
+    try:
+        dilation_offset = int(getattr(config, 'mask_dilation_offset', 0) or 0)
+    except Exception:
+        dilation_offset = 0
+    mask, info = build_replace_erase_mask(
+        getattr(raw_ctx, 'img_rgb', None),
+        getattr(raw_ctx, 'mask_raw', None),
+        inpaint_regions,
+        text_threshold=threshold,
+        dilation_offset=dilation_offset,
+        logger=logger.info,
+    )
+    raw_ctx.mask = mask
+    raw_ctx.mask_raw = mask.copy()
+    raw_ctx.mask_is_refined = True
+    raw_ctx.replace_dedicated_erase = bool(use_lama_manga)
+    raw_ctx.replace_erase_mask_source = info.get('source')
+    raw_ctx.replace_erase_mask_px = int(info.get('final_mask_px', 0))
+    if translator is not None and getattr(translator, 'verbose', False):
+        try:
+            if getattr(raw_ctx, 'img_rgb', None) is not None:
+                mask_path = translator._result_path('replace_erase_mask.png')
+                imwrite_unicode(mask_path, mask, logger)
+        except Exception as e:
+            logger.debug(f"Failed to save replace erase mask debug image: {e}")
 
 
 async def _prepare_replace_inpaint_mask(translator, config, raw_ctx, is_none_inpainter: bool) -> None:
@@ -317,21 +365,29 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     translated_path = order_map.get(_path_key(image_name))
                 if translated_path:
                     logger.info(f"  Order-matched translated image: {translated_path}")
-                else:
-                    logger.warning(
-                        "  [Skip] No order-matched translated image found for "
-                        f"{os.path.basename(image_name)} (order matching does not fall back to filename matching)"
-                    )
             else:
                 translated_path = find_translated_image(image_name, translated_images_dir)
 
             if not translated_path:
-                logger.warning(f"  [Skip] No corresponding translated image found: {os.path.basename(image_name)}")
+                raw_display_name = os.path.basename(image_name)
+                resolved_dir = _resolve_translated_images_dir(image_name, translated_images_dir)
+                if match_by_order:
+                    order_error = (
+                        f"No order-matched translated image found for {raw_display_name} "
+                        f"(translated directory: {resolved_dir})"
+                    )
+                else:
+                    order_error = (
+                        f"No same-name translated image found for {raw_display_name}; "
+                        "if translated image filenames differ, enable 'Match by File Order'"
+                    )
+                logger.warning(f"  [Skip] {order_error}")
                 ctx = Context()
                 ctx.input = image
                 ctx.image_name = image_name
                 ctx.text_regions = []
                 ctx.success = False
+                ctx.translation_error = order_error
                 results.append(ctx)
                 failed_count += 1
                 await translator._report_progress(f"batch:{global_idx}:{global_idx}:{display_total}:{failed_count}")
@@ -419,6 +475,7 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                 trans_img = getattr(translated_ctx, 'img_rgb', None)
                 aligned_trans_img = None
                 alignment_homography = None
+                skipped_text_matches = []
 
                 # 翻译图与生肉图可能来自不同扫描（裁边、分辨率、轻微倾斜），
                 # 先尝试特征单应对齐；失败/不可靠时保留原来的按尺寸缩放路径。
@@ -466,6 +523,26 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
 
                 # 执行匹配（使用以小框为基准的重叠率）
                 matches = match_regions(raw_regions_filtered, aligned_trans_regions, iou_threshold=0.3)
+                if bool(getattr(config.render, 'replace_skip_unchanged', False)):
+                    before_text_matches = len(matches)
+                    matches, skipped_text_matches = filter_unchanged_text_matches(
+                        raw_regions_filtered, aligned_trans_regions, matches
+                    )
+                    if skipped_text_matches:
+                        detail = ', '.join(
+                            f"R{raw_idx}=\"{getattr(raw_regions_filtered[raw_idx], 'text', '')[:20]}\""
+                            f" <-> T{trans_idx}"
+                            for raw_idx, trans_idx, _ in skipped_text_matches
+                        )
+                        logger.info(
+                            "    [Unchanged] Skipped %d text-identical matched pair(s) "
+                            "(no mask/render/inpaint): %s",
+                            len(skipped_text_matches), detail,
+                        )
+                    logger.info(
+                        "    [Unchanged] %d -> %d region pairs after text-identical filter",
+                        before_text_matches, len(matches),
+                    )
                 logger.info(f"    Matching result: {len(matches)} region pairs (overlap ratio >= 0.3, relative to the smaller box)")
 
                 # 创建匹配后的区域（直接使用翻译框用于渲染）
@@ -578,7 +655,10 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                                     (hasattr(inpainter_model, 'value') and inpainter_model.value == 'none') or
                                     (inpainter_model is not None and str(inpainter_model) == 'none'))
                 
-                await _prepare_replace_inpaint_mask(translator, config, raw_ctx, is_none_inpainter)
+                await _prepare_replace_erase_mask(
+                    translator, config, raw_ctx, inpaint_regions,
+                    use_lama_manga=use_lama_manga,
+                )
                 
                 # 根据修复模型配置决定是否执行修复
                 if is_none_inpainter:
@@ -680,6 +760,38 @@ async def translate_batch_replace_translation(translator, images_with_configs: L
                     else:
                         translated_mask = thres
                         logger.info("    Mask processing: binarization only (dilation disabled)")
+
+                    # 文本相同的匹配区域在直接粘贴模式下也必须保留生肉像素：
+                    # 从翻译图蒙版中清掉这些区域，避免粘贴回低清旧字。
+                    if skipped_text_matches:
+                        mask_h, mask_w = translated_mask.shape[:2]
+                        cleared_regions = set()
+                        for _, trans_idx, _ in skipped_text_matches:
+                            if not (0 <= trans_idx < len(aligned_trans_regions)):
+                                continue
+                            lines = getattr(aligned_trans_regions[trans_idx], 'lines', None)
+                            if lines is None:
+                                continue
+                            arr = np.asarray(lines, dtype=np.float32)
+                            line_polys = [arr] if arr.ndim == 2 else list(arr)
+                            for poly in line_polys:
+                                if poly.shape[0] < 3:
+                                    continue
+                                x, y, bw, bh = cv2.boundingRect(poly)
+                                margin = 2
+                                cv2.rectangle(
+                                    translated_mask,
+                                    (max(0, x - margin), max(0, y - margin)),
+                                    (min(mask_w - 1, x + bw - 1 + margin),
+                                     min(mask_h - 1, y + bh - 1 + margin)),
+                                    0, -1,
+                                )
+                                cleared_regions.add(trans_idx)
+                        if cleared_regions:
+                            logger.info(
+                                "    [Unchanged] Cleared %d text-identical region(s) from direct-paste mask",
+                                len(cleared_regions),
+                            )
                 
                     # === 使用 darken_blend2 的合成逻辑 ===
                     # 1. 从翻译图中提取文字（使用蒙版）
@@ -987,7 +1099,13 @@ def find_translated_image(
     # 列出目录中的所有文件（帮助用户排查问题）
     try:
         files_in_dir = os.listdir(translated_dir)
-        logger.warning(f"No translated image matching '{raw_basename}.*' found; files in directory: {files_in_dir[:5]}{'...' if len(files_in_dir) > 5 else ''}")
+        hint = ""
+        if files_in_dir:
+            hint = " If translated image filenames differ, enable 'Match by File Order'."
+        logger.warning(
+            f"No translated image matching '{raw_basename}.*' found; "
+            f"files in directory: {files_in_dir[:5]}{'...' if len(files_in_dir) > 5 else ''}.{hint}"
+        )
     except Exception as e:
         logger.error(f"Failed to list directory contents: {e}")
     

@@ -1,6 +1,11 @@
+import os
+import subprocess
+import sys
+
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
@@ -13,6 +18,7 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CardWidget,
+    CheckBox,
     ComboBox,
     LineEdit,
     PrimaryPushButton,
@@ -114,22 +120,69 @@ def create_translation_page(self) -> QWidget:
     task_layout.addWidget(self.browse_button, 1, 4)
     task_layout.addWidget(self.open_button, 1, 5)
 
+    # 替换翻译模式按书选择译文图片目录；其他流程模式下隐藏该行。
+    translated_dir_tip = self._t("desc_render_replace_translated_images_dir")
+    self.translated_images_dir_label = CaptionLabel(
+        self._t("label_replace_translated_images_dir") + ":"
+    )
+    self.translated_images_dir_label.setToolTip(translated_dir_tip)
+    task_layout.addWidget(self.translated_images_dir_label, 2, 0)
+    self.translated_images_dir_input = LineEdit()
+    self.translated_images_dir_input.setPlaceholderText(
+        "manga_translator_work/translated_images"
+    )
+    self.translated_images_dir_input.setToolTip(translated_dir_tip)
+    self.translated_images_dir_input.setClearButtonEnabled(True)
+    try:
+        initial_translated_dir = str(
+            self.config_service.get_config().render.replace_translated_images_dir or ""
+        )
+    except Exception:
+        initial_translated_dir = ""
+    self.translated_images_dir_input.setText(initial_translated_dir)
+    task_layout.addWidget(self.translated_images_dir_input, 2, 1, 1, 3)
+    self.translated_images_dir_browse_button = PushButton(self._t("Browse..."))
+    self.translated_images_dir_open_button = PushButton(self._t("Open"))
+    task_layout.addWidget(self.translated_images_dir_browse_button, 2, 4)
+    task_layout.addWidget(self.translated_images_dir_open_button, 2, 5)
+    order_match_tip = self._t("desc_render_replace_translation_match_by_order")
+    self.replace_match_by_order_checkbox = CheckBox(
+        self._t("label_replace_translation_match_by_order")
+    )
+    self.replace_match_by_order_checkbox.setToolTip(order_match_tip)
+    try:
+        initial_match_by_order = bool(
+            self.config_service.get_config().render.replace_translation_match_by_order
+        )
+    except Exception:
+        initial_match_by_order = False
+    self.replace_match_by_order_checkbox.setChecked(initial_match_by_order)
+    task_layout.addWidget(self.replace_match_by_order_checkbox, 3, 1, 1, 3)
+    for widget in (
+        self.translated_images_dir_label,
+        self.translated_images_dir_input,
+        self.translated_images_dir_browse_button,
+        self.translated_images_dir_open_button,
+        self.replace_match_by_order_checkbox,
+    ):
+        widget.setVisible(False)
+
     self.workflow_mode_label = CaptionLabel(self._t("Translation Workflow Mode:"))
-    task_layout.addWidget(self.workflow_mode_label, 2, 0)
+    task_layout.addWidget(self.workflow_mode_label, 4, 0)
     self.workflow_mode_combo = ComboBox()
     self.workflow_mode_combo.addItems(
         [self._t(spec.label_key) for spec in WORKFLOW_SPECS]
     )
-    task_layout.addWidget(self.workflow_mode_combo, 2, 1, 1, 2)
+    task_layout.addWidget(self.workflow_mode_combo, 4, 1, 1, 2)
     self.workflow_mode_hint_label = CaptionLabel(
         self._t("Choose translation workflow mode before starting the task.")
     )
     self.workflow_mode_hint_label.setWordWrap(False)
     self.workflow_mode_hint_label.setToolTip(self.workflow_mode_hint_label.text())
-    task_layout.addWidget(self.workflow_mode_hint_label, 2, 3, 1, 2)
+    task_layout.addWidget(self.workflow_mode_hint_label, 4, 3, 1, 2)
     self.start_button = PrimaryPushButton(self._t("Start Translation"))
     self.start_button.setFixedHeight(36)
-    task_layout.addWidget(self.start_button, 2, 5)
+    task_layout.addWidget(self.start_button, 4, 5)
     page_layout.addWidget(task_card, 0)
     self.translation_task_card = task_card
 
@@ -147,7 +200,128 @@ def create_translation_page(self) -> QWidget:
     )
     self.browse_button.clicked.connect(self.controller.select_output_folder)
     self.open_button.clicked.connect(self.controller.open_output_folder)
+    self.translated_images_dir_input.editingFinished.connect(
+        self._commit_translated_images_dir
+    )
+    self.translated_images_dir_browse_button.clicked.connect(
+        self._browse_translated_images_dir
+    )
+    self.translated_images_dir_open_button.clicked.connect(
+        self._open_translated_images_dir
+    )
+    self.replace_match_by_order_checkbox.stateChanged.connect(
+        self._on_replace_match_by_order_changed
+    )
     self.start_button.clicked.connect(self.controller.start_backend_task)
     self.workflow_mode_combo.currentIndexChanged.connect(self._on_workflow_mode_changed)
 
     return page
+
+
+def sync_translated_images_dir_from_config(self) -> None:
+    """将配置中的译文图片目录同步到任务面板输入框。"""
+    widget = getattr(self, "translated_images_dir_input", None)
+    if widget is None:
+        return
+    try:
+        value = str(
+            self.config_service.get_config().render.replace_translated_images_dir or ""
+        )
+    except Exception:
+        value = ""
+    if widget.text().strip() != value.strip():
+        widget.blockSignals(True)
+        try:
+            widget.setText(value)
+        finally:
+            widget.blockSignals(False)
+
+
+def commit_translated_images_dir(self, value=None) -> None:
+    """提交任务面板中的译文图片目录并持久化到 render 配置。"""
+    widget = getattr(self, "translated_images_dir_input", None)
+    if widget is None:
+        return
+    text = widget.text() if value is None else str(value)
+    text = text.strip()
+    if widget.text() != text:
+        widget.blockSignals(True)
+        try:
+            widget.setText(text)
+        finally:
+            widget.blockSignals(False)
+    self.setting_changed.emit("render.replace_translated_images_dir", text)
+
+
+def sync_replace_match_by_order_from_config(self) -> None:
+    """将配置中的按文件顺序匹配开关同步到任务面板。"""
+    checkbox = getattr(self, "replace_match_by_order_checkbox", None)
+    if checkbox is None:
+        return
+    try:
+        value = bool(
+            self.config_service.get_config().render.replace_translation_match_by_order
+        )
+    except Exception:
+        value = False
+    if checkbox.isChecked() != value:
+        checkbox.blockSignals(True)
+        try:
+            checkbox.setChecked(value)
+        finally:
+            checkbox.blockSignals(False)
+
+
+def on_replace_match_by_order_changed(self, state=None) -> None:
+    """提交任务面板中的按文件顺序匹配开关并持久化。"""
+    checkbox = getattr(self, "replace_match_by_order_checkbox", None)
+    if checkbox is None:
+        return
+    self.setting_changed.emit(
+        "render.replace_translation_match_by_order", bool(checkbox.isChecked())
+    )
+
+
+def browse_translated_images_dir(self) -> None:
+    """为当前任务的替换翻译选择译文图片目录。"""
+    widget = getattr(self, "translated_images_dir_input", None)
+    if widget is None:
+        return
+    current = widget.text().strip()
+    start_dir = current if current and os.path.isdir(current) else ""
+    if not start_dir:
+        output_widget = getattr(self, "output_folder_input", None)
+        output_dir = output_widget.text().strip() if output_widget is not None else ""
+        if output_dir and os.path.isdir(output_dir):
+            start_dir = output_dir
+    parent = self._dialog_parent() if hasattr(self, "_dialog_parent") else None
+    directory = QFileDialog.getExistingDirectory(
+        parent, self._t("Select Folder"), start_dir
+    )
+    if directory:
+        widget.setText(directory)
+        commit_translated_images_dir(self, directory)
+
+
+def open_translated_images_dir(self) -> None:
+    """在资源管理器中打开当前指定的译文图片目录。"""
+    widget = getattr(self, "translated_images_dir_input", None)
+    if widget is None:
+        return
+    path = widget.text().strip()
+    if not path or not os.path.isdir(path):
+        logger = getattr(getattr(self, "controller", None), "logger", None)
+        if logger is not None:
+            logger.warning(f"Translated images path is not a valid directory: {path}")
+        return
+    try:
+        if sys.platform == "win32":
+            os.startfile(os.path.realpath(path))
+        elif sys.platform == "darwin":
+            subprocess.run(["open", path])
+        else:
+            subprocess.run(["xdg-open", path])
+    except Exception as exc:
+        logger = getattr(getattr(self, "controller", None), "logger", None)
+        if logger is not None:
+            logger.error(f"Failed to open translated images folder: {exc}")

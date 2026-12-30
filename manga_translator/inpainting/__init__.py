@@ -120,7 +120,7 @@ def _build_inpaint_split_ranges(long_side: int, short_side: int) -> tuple[list[t
 
     return ranges, overlap, tile_size
 
-async def dispatch(inpainter_key: Inpainter, image: np.ndarray, mask: np.ndarray, config: Optional[InpainterConfig], inpainting_size: int = 1024, device: str = 'cpu', verbose: bool = False) -> np.ndarray:
+async def dispatch(inpainter_key: Inpainter, image: np.ndarray, mask: np.ndarray, config: Optional[InpainterConfig], inpainting_size: int = 1024, device: str = 'cpu', verbose: bool = False, *, allow_split: bool = True) -> np.ndarray:
     inpainter = get_inpainter(inpainter_key)
     config = config or InpainterConfig()
     if isinstance(inpainter, OfflineInpainter):
@@ -138,7 +138,7 @@ async def dispatch(inpainter_key: Inpainter, image: np.ndarray, mask: np.ndarray
     h, w = image_rgb.shape[:2]
     aspect_ratio = max(w / h, h / w)
     # 纯 OpenCV 模糊不依赖推理显存，跳过长图切片可避免大核半径在 tile 接缝处断层
-    if aspect_ratio > INPAINT_SPLIT_RATIO and inpainter_key != Inpainter.blur:
+    if allow_split and aspect_ratio > INPAINT_SPLIT_RATIO and inpainter_key != Inpainter.blur:
         inpainted_rgb = await _dispatch_with_split(
             inpainter,
             image_rgb,

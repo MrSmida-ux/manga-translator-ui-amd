@@ -4416,6 +4416,34 @@ class MangaTranslator:
         await asyncio.sleep(0)
         self._check_cancelled()
 
+        # Replace-translation dedicated erasure path (LaMa-manga + remake-style
+        # plain fill / screentone restore).  It already has its own mask and
+        # erasure logic, so bypass MTU's solid-fill / per-block heuristics and
+        # long-page split to keep one coherent erase pass.
+        if getattr(ctx, 'replace_dedicated_erase', False):
+            current_time = time.time()
+            self._model_usage_timestamps[("inpainting", config.inpainter.inpainter)] = current_time
+            logger.info(
+                "[ReplaceErase] dedicated replace erasure: inpainter=%s, image=%s, mask=%s",
+                config.inpainter.inpainter,
+                tuple(ctx.img_rgb.shape[:2]) if getattr(ctx, 'img_rgb', None) is not None else None,
+                tuple(ctx.mask.shape[:2]) if getattr(ctx, 'mask', None) is not None else None,
+            )
+            try:
+                result = await dispatch_inpainting(
+                    config.inpainter.inpainter,
+                    ctx.img_rgb,
+                    ctx.mask,
+                    config.inpainter,
+                    config.inpainter.inpainting_size,
+                    self.device,
+                    self.verbose,
+                    allow_split=False,
+                )
+                return result
+            finally:
+                self._log_cuda_memory_snapshot("inpainting/after_replace_dispatch")
+
         img_shape = tuple(ctx.img_rgb.shape[:2]) if getattr(ctx, 'img_rgb', None) is not None else None
         mask_shape = tuple(ctx.mask.shape[:2]) if getattr(ctx, 'mask', None) is not None else None
         logger.info(

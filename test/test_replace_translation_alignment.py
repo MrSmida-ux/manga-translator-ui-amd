@@ -13,6 +13,8 @@ from manga_translator.utils.generic import Context
 from manga_translator.utils.replace_translation_alignment import (
     estimate_replacement_alignment,
     filter_unchanged_regions,
+    filter_unchanged_text_matches,
+    normalize_unchanged_text,
     transform_regions_by_homography,
     warp_image_by_homography,
 )
@@ -112,6 +114,35 @@ def test_filter_unchanged_regions_drops_same_glyphs_and_keeps_changed():
     assert [region.text for region in kept] == ["BBBB"]
 
 
+def test_normalize_unchanged_text_handles_width_space_and_format_chars():
+    assert normalize_unchanged_text(" SEX \n♡\u200b ") == "SEX♡"
+    assert normalize_unchanged_text("ＳＥＸ♡") == "SEX♡"
+    assert normalize_unchanged_text(None) == ""
+    assert normalize_unchanged_text("   ") == ""
+
+
+def test_filter_unchanged_text_matches_skips_identical_ocr_pairs_only():
+    quad = [[0, 0], [10, 0], [10, 10], [0, 10]]
+    raw_regions = [
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=["SEX♡"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=["バタン"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=["AA"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=[""]),
+    ]
+    trans_regions = [
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=[" SEX♡\n"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=["バタン"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=["ZZ"]),
+        TextBlock(lines=[np.array(quad, dtype=float)], texts=[""]),
+    ]
+    matches = [(0, 0, 0.9), (1, 1, 0.9), (2, 2, 0.9), (3, 3, 0.9)]
+
+    kept, skipped = filter_unchanged_text_matches(raw_regions, trans_regions, matches)
+
+    assert kept == [(2, 2, 0.9), (3, 3, 0.9)]
+    assert skipped == [(0, 0, 0.9), (1, 1, 0.9)]
+
+
 class _FakeReplaceTranslator:
     """Minimal translator double: no OCR/model, only geometry and flow wiring."""
 
@@ -125,6 +156,8 @@ class _FakeReplaceTranslator:
         self.raw_path = str(raw_path) if raw_path is not None else None
         self.last_render_regions = None
         self.inpaint_models = []
+        self.inpaint_regions = []
+        self.inpaint_masks = []
         self.render_calls = 0
 
     def _check_cancelled(self):
@@ -152,6 +185,10 @@ class _FakeReplaceTranslator:
 
     async def _run_inpainting(self, config, ctx):
         self.inpaint_models.append(config.inpainter.inpainter)
+        self.inpaint_regions.append([getattr(r, 'text', '') for r in ctx.text_regions])
+        self.inpaint_masks.append(
+            ctx.mask.copy() if getattr(ctx, 'mask', None) is not None else None
+        )
         return np.array(ctx.img_rgb)
 
     async def _run_text_rendering(self, config, ctx):
@@ -215,6 +252,60 @@ def test_replace_flow_matches_regions_through_alignment(tmp_path):
     assert results[0].success is True
     assert translator.last_render_regions is not None
     assert [region.translation for region in translator.last_render_regions] == ["ZZ"]
+
+
+def test_replace_flow_skips_text_identical_region_from_mask_and_render(tmp_path):
+    page = _synthetic_page()
+    cv2.putText(page, "AA", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+    cv2.putText(page, "AA", (320, 340), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+
+    # Make the first (skipped) region visually different so the ink-shape
+    # filter keeps it; only OCR-text comparison can identify it as unchanged.
+    translated = page.copy()
+    cv2.rectangle(translated, (95, 95), (205, 155), (255, 255, 255), -1)
+    cv2.putText(translated, "WW", (120, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+    cv2.rectangle(translated, (295, 295), (405, 355), (255, 255, 255), -1)
+    cv2.putText(translated, "ZZ", (320, 340), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+
+    raw_path = tmp_path / "raw.png"
+    translated_dir = tmp_path / "translated"
+    translated_dir.mkdir()
+    Image.fromarray(page).save(raw_path)
+    Image.fromarray(translated).save(translated_dir / "raw.png")
+
+    skipped_quad = np.array([[100, 100], [200, 100], [200, 150], [100, 150]], dtype=float)
+    changed_quad = np.array([[300, 300], [400, 300], [400, 350], [300, 350]], dtype=float)
+    raw_regions = [
+        TextBlock(lines=[skipped_quad], texts=["SEX♡"]),
+        TextBlock(lines=[changed_quad], texts=["AA"]),
+    ]
+    translated_regions = [
+        TextBlock(lines=[skipped_quad], texts=[" SEX♡\n"]),
+        TextBlock(lines=[changed_quad], texts=["ZZ"]),
+    ]
+    translator = _FakeReplaceTranslator(raw_regions, translated_regions, raw_path=raw_path)
+    config = Config()
+    config.inpainter.inpainter = Inpainter.none
+    config.render.replace_use_lama_manga = True
+    config.render.replace_translated_images_dir = str(translated_dir)
+    config.render.replace_feature_alignment = False
+    config.render.replace_skip_unchanged = True
+
+    results = asyncio.run(
+        replace_translation.translate_batch_replace_translation(
+            translator, [(str(raw_path), config)], save_info=None
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].success is True
+    # Only the changed region is rendered and inpainted.
+    assert [region.translation for region in translator.last_render_regions] == ["ZZ"]
+    assert translator.inpaint_regions == [["AA"]]
+    mask = translator.inpaint_masks[0]
+    assert mask is not None
+    assert int(mask[105:145, 105:195].max()) == 0
+    assert int(mask[305:345, 305:395].max()) > 0
 
 
 def test_lama_manga_inpainter_is_registered():
@@ -314,3 +405,25 @@ def test_order_matching_pairs_by_natural_filename_order(tmp_path):
     )
     assert len(mapping) == 3
     assert key(extra) not in mapping
+
+
+def test_missing_translated_image_reports_actionable_error(tmp_path):
+    raw_path = tmp_path / "0003_left.jpg"
+    translated_dir = tmp_path / "translated"
+    translated_dir.mkdir()
+    Image.new("RGB", (16, 16)).save(raw_path)
+    Image.new("RGB", (16, 16)).save(translated_dir / "009.jpg")
+
+    translator = _FakeReplaceTranslator([], [], raw_path=raw_path)
+    config = Config()
+    config.render.replace_translated_images_dir = str(translated_dir)
+
+    results = asyncio.run(
+        replace_translation.translate_batch_replace_translation(
+            translator, [(str(raw_path), config)], save_info=None
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].success is False
+    assert "Match by File Order" in results[0].translation_error

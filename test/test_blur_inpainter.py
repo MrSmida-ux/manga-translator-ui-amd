@@ -73,6 +73,15 @@ def test_blur_inpainter_rgb_and_grayscale_roi_isolation():
     assert np.array_equal(out_gray[:15, :15], gray[:15, :15])
 
 
+def test_legacy_lama_large_512px_config_migrates():
+    for legacy in ("lama_large_512px", "lama_large_512"):
+        backend = InpainterConfig(inpainter=legacy)
+        assert backend.inpainter is Inpainter.lama_large
+
+        desktop = InpainterSettings(inpainter=legacy)
+        assert desktop.inpainter == "lama_large"
+
+
 def test_blur_radius_config_validation():
     for cls in (InpainterConfig, InpainterSettings):
         assert cls(blur_radius=0).blur_radius == 0

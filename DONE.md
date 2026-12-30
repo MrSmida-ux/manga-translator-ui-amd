@@ -116,3 +116,105 @@
   - 实测：在 `fork` 分支调用 `_resolve_update_branch` 得到 `supported=False`；
     修复后的 fetch 将 `origin/main` 从陈旧 a619ca6 刷新到 `9f015e6c17d4ef703497fe384743e848738c0c4b`（behind=37）。
 - 边界：本次只修桌面 UI 的更新检查；手工运行打包维护脚本仍应遵循其自身分支逻辑。
+
+## 2026-12-29 追加：修复旧配置 `lama_large_512px` 校验失败
+- 现象：启动替换翻译时报 `InpainterConfig` 校验错误，旧配置值 `lama_large_512px` 不在当前枚举中。
+- 修复：
+  - `manga_translator/config.py` 的 `InpainterConfig` 与 `desktop_qt_ui/core/config_models.py`
+    的 `InpainterSettings` 增加 before-validator，兼容旧值
+    `lama_large_512px` / `lama_large_512` → `lama_large`。
+  - 本地 `config/config.json` 的 `inpainter` 已改为 `lama_large`。
+  - `doc/SETTINGS.md`、`test/test_blur_inpainter.py` 同步。
+- 测试：
+  - `python -m pytest test/test_blur_inpainter.py -q` → `7 passed`
+  - `python -m pytest test -q` → `1006 passed, 2 skipped, 12 warnings, 11 subtests passed in 96.83s`
+    （exit code 0）
+  - 直接验证 `Config(inpainter={"inpainter": "lama_large_512px"})` 解析为 `Inpainter.lama_large`。
+- 清理：回退示例配置中被误写入的本地个人设置，保持 `config/config-example.json` 与上游一致。
+
+## 2026-12-29 追加：替换翻译译文图片目录选择移到翻译任务面板
+- 需求：替换翻译的译文图片目录每本书可能不同，入口应放在主页「翻译任务」面板。
+- 改动：
+  - `desktop_qt_ui/ui/main_page/pages/translation_page.py`：任务卡片新增「译文图片目录」行
+    （输入框、浏览...、打开），初始值读取 `render.replace_translated_images_dir`；
+    提交时发出 `setting_changed` 保存配置，支持清除按钮与目录打开。
+  - `desktop_qt_ui/ui/main_page/runtime.py`：仅替换翻译模式显示该行，切换模式时自动显隐。
+  - `desktop_qt_ui/ui/main_page/view.py`：配置加载时同步输入框；语言切换刷新标签/按钮/提示。
+  - `desktop_qt_ui/ui/main_page/settings_tab_layout.json`、`dynamic_settings.py`：移除设置页
+    「Mode Specific」中的重复入口。
+  - `doc/SETTINGS.md`、`doc/USAGE.md` 更新界面说明；新增
+    `test/test_replace_translation_task_panel.py`。
+- 测试：
+  - `python -m pytest test/test_replace_translation_task_panel.py test/test_workflow_stages.py test/test_import_config_workflow_sync.py test/test_replace_translation_alignment.py -q`
+    → `33 passed`
+  - `python -m pytest test -q` → `1009 passed, 2 skipped, 5 warnings, 11 subtests passed in 77.92s`
+    （exit code 0）
+
+## 2026-12-29 追加：修复替换翻译 `Translation result is empty`（生肉/译文文件名不同）
+- 现象：替换翻译全部 24 张图片被跳过，弹窗只显示 `错误原因: Translation result is empty`。
+- 根因：译文目录选择正确，但生肉图 `0003_left.jpg`… 与译文图 `009.jpg`… 文件名完全不同，
+  且 `render.replace_translation_match_by_order` 为 `false`，同名匹配逐张失败。
+- 改动：
+  - `manga_translator/utils/replace_translation.py`：缺少同名译文/顺序无配对时设置
+    `ctx.translation_error`，明确提示检查译文目录或开启「按文件顺序匹配」。
+  - `desktop_qt_ui/ui/main_page/pages/translation_page.py`：任务面板新增「按文件顺序匹配」
+    复选框（仅替换翻译模式显示），提交/同步 `render.replace_translation_match_by_order`。
+  - `desktop_qt_ui/ui/main_page/runtime.py`、`view.py`：纳入显隐、配置同步与语言刷新。
+  - `desktop_qt_ui/ui/main_page/settings_tab_layout.json`：移除设置页重复入口。
+  - `doc/SETTINGS.md`、`doc/USAGE.md`、`test/test_replace_translation_task_panel.py`、
+    `test/test_replace_translation_alignment.py` 同步。
+  - 本地 `config/config.json` 开启 `render.replace_translation_match_by_order`；
+    按自然顺序验证该本 24 张生肉图配对 24 张译文图。
+- 测试：
+  - `python -m pytest test/test_replace_translation_task_panel.py test/test_replace_translation_alignment.py -q`
+    → `14 passed`
+  - `python -m pytest test -q` → `1010 passed, 2 skipped, 5 warnings, 11 subtests passed in 75.90s`
+    （exit code 0）
+- 清理：回退测试写入的 `config/config-example.json` 副作用，保持与上游一致。
+
+## 2026-12-29 追加：替换翻译专用蒙版与抹除逻辑
+- 需求：MTU 原检测/擦除在替换链路有残留且偶发残影，参考 `G:\project\Koharu` 与 `E:\project\manga-remake` 打造替换链路自己的蒙版和抹除逻辑。
+- 改动：
+  - 新增 `manga_translator/utils/replace_erase.py`：直接消费检测器像素蒙版（Koharu 清理后字形蒙版 / 概率图滞后阈值），按匹配生肉区域扩张框做连通域门控，再做墨线吸附、填洞、小字块填实、碎点/页边清理、2px 基础膨胀 + `mask_dilation_offset` 折算（0.3x，上限 20px）；空蒙版回退匹配区域框。
+  - 新增 `manga_translator/utils/screentone_restore.py`（从 remake 移植，纯 OpenCV/NumPy）。
+  - `inpainting_lama_manga.py` 新增 `erase_rgb`，`_infer` 复用：remake `grow=2`、纯色纸面填色、LaMa、grow 后蒙版上的网点回填。
+  - `inpainting/__init__.py` `dispatch` 增加 `allow_split` 开关；`manga_translator.py` `_run_inpainting` 识别 `ctx.replace_dedicated_erase` 后绕过 MTU 通用 solid-fill / per-block / 长页切片，直接整页调用专用抹除。
+  - `replace_translation.py` 新增 `_prepare_replace_erase_mask` 并在主流程替换旧 `_prepare_replace_inpaint_mask` 调用（旧 helper 保留用于兼容测试/回退）。
+  - 新增 `test/test_replace_erase_mask.py`（9 项）。
+- 验证：
+  - 新增测试：9 passed。
+  - 全量测试：1019 passed, 2 skipped, 5 warnings, 11 subtests passed in 77.88s。
+  - 真实单页替换烟测（`0003_left.jpg` 对 `009.jpg`）：success=True，`[ReplaceMask] source=detector_mask raw=134003px gated=107514px final=170784px`；`[ReplaceErase] inpainter=Inpainter.lama_manga`；`LaMa-manga erase: mask=185192px plain=7461px lama=177731px windows=12 screentone=0px`。
+
+## 2026-12-29 追加：OCR 文本相同区域跳过蒙版与后续处理
+- 现象：开启「跳过译文页没改动的区域」后，OCR 文本完全相同的区域（如 `SEX♡`、`バタン`）仍被蒙版、抹除和渲染。
+- 根因：原过滤只比较墨线形状错配，不比较生肉/译文 OCR 文本；两版扫描差异使相同文本仍被保留。
+- 改动：
+  - `manga_translator/utils/replace_translation_alignment.py` 新增 `normalize_unchanged_text`（NFKC、去空白/换行/不可见格式字符）与 `filter_unchanged_text_matches`（文本非空且归一化相同则剔除匹配对）。
+  - `manga_translator/utils/replace_translation.py` 在匹配后、构建 `matched_regions`/`inpaint_regions` 前过滤文本相同配对；这些区域不进入专用蒙版门控、不擦除、不渲染。直接粘贴模式同步从翻译图蒙版清除这些区域。
+  - `doc/SETTINGS.md` 更新开关说明；`test/test_replace_translation_alignment.py` 新增 3 项测试。
+- 验证：
+  - `test_replace_translation_alignment.py`：14 passed；`test_replace_erase_mask.py`：9 passed。
+  - 全量：1022 passed, 2 skipped, 5 warnings, 11 subtests passed in 77.92s。
+  - 真实单页烟测（`0003_left.jpg` 对 `009.jpg`）：`[Unchanged] Skipped 1 text-identical matched pair(s) ... R11="SEX♡"`，`10 -> 9 region pairs`，`Final regions: 9 for rendering, 9 for inpainting`，success=True。
+- 清理：已恢复 `config/config-example.json`。
+
+## 2026-12-30 追加：修复 Windows+ROCm 模型加载 0xC0000005，并调整默认性能设置
+- 现象：批量翻译（09:41「Loading models」）与编辑器 OCR（09:48「Using OCR model from property panel: hayai_ocr」）两处进程以 `0xC0000005` 退出。faulthandler 堆栈固定在 `transformers/core_model_loading.py::_materialize_copy` → `torch/storage.py::__getitem__`，由 `ThreadPoolExecutor` 异步加载线程触发；事件日志无故障模块记录（非 Qt/Hook 崩溃）。
+- 根因：transformers 5.15 默认用线程池异步 materialize safetensors 权重，在 Windows + ROCm(torch 2.13.0+rocm10.2) 上偶发访问违例；此前只有 MPS 路径通过 `ensure_serial_mps_loading` 关闭了该异步加载。
+- 修复：`manga_translator/__init__.py`、`desktop_qt_ui/main.py` 在 `sys.platform == 'win32'` 下 `os.environ.setdefault('HF_DEACTIVATE_ASYNC_LOAD', '1')`（可用环境变量或 `.env` 覆盖）。权重仍按原 dtype 直接上 GPU，不影响推理速度，仅模型加载阶段改同步。
+- 默认性能设置（`config/config.json` 与 `config/config-example.json` 同步）：
+  - `inpainter.inpainting_precision`: `fp32` → `bf16`（lama_large 走 autocast bf16，后端默认值也是 bf16）。
+  - `cli.batch_concurrent`: `false` → `true`（标准/高质量批量启用四线程流水线；`replace_translation` 等不兼容模式自动回退串行）。
+- 验证：
+  - 未设置外部环境变量时导入 `manga_translator` 后 `HF_DEACTIVATE_ASYNC_LOAD=1`；`prepare(hayai_ocr, cuda)` 15.3s 成功、`prepare(paddleocr_vl, cuda)` 18.5s 成功。
+  - `lama_large` + `bf16` + `inpainting_size=1024` 在 RX 7900 XTX 上修复冒烟通过（峰值显存 2.74GB）。
+  - `pytest test/test_mps_model_loading.py test/test_hayai_ocr.py -q` → 11 passed。
+  - `AppSettings` 校验两份配置通过；`py_compile` 两个改动文件通过。
+
+## 2026-12-30 追加：关闭 AI 断句后首次渲染崩溃（0xE06D7363）— HanLP 断句模型固定 CPU
+- 现象：关闭「AI断句」后重跑 3 张批量（log_20261230103638.txt，10:45:49 起），译文已恢复单句（无重复 [BR]），但在 10:47:57 渲染 047.jpg 起步阶段进程以退出码 -529697949（0xE06D7363，未捕获 C++ 异常）崩溃，日志无 Python Traceback、事件日志无故障模块。
+- 根因：渲染线程首次加载中文语义断句模型 HanLP（`hanlp.load`）时默认把两个 Electra-small 模型搬到 GPU[0]，同一时刻后台修复线程正在 GPU 上跑 lama_large（bf16），Windows + ROCm 下并发占用同一设备触发原生异常。HanLP 仅在主线程单线程导出时加载过（10:11），故此前未暴露。
+- 修复：`manga_translator/rendering/chinese_linebreak.py` `_get_models()` 中 `hanlp.load(..., devices=-1)`，两个语义断句模型固定跑 CPU（模型很小，不影响可感知速度，也不再碰 GPU）。
+- 验证：主线程调用 `_get_models()` 返回正常、分词正常，且 `torch.cuda.is_initialized() == False`；`hanlp.load` 后仅 CPU 模型。
+- 备注：用户已在界面关闭「AI 断句」（`render.disable_auto_wrap=false`），本轮日志确认译文不再产出多份改写 [BR]；此崩溃与安装环境无关，无需重装。

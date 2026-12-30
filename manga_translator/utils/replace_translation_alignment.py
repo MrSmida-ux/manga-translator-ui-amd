@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import unicodedata
 from typing import List, Optional, Sequence, Tuple
 
 import cv2
@@ -412,6 +413,58 @@ def _region_bbox(region: TextBlock) -> Optional[Tuple[int, int, int, int]]:
     return x1, y1, x2, y2
 
 
+def normalize_unchanged_text(text: Optional[str]) -> str:
+    """Normalize OCR text for the "same text" unchanged-region check.
+
+    OCR engines may disagree only on line breaks, whitespace, full-width
+    punctuation or invisible format characters for the same rendered glyphs.
+    NFKC plus whitespace/format-character removal keeps the comparison strict
+    enough to avoid false matches between actual Japanese/Chinese text while
+    catching cases like ``SEX♡`` and ``バタン``.
+    """
+    if not text:
+        return ''
+    normalized = unicodedata.normalize('NFKC', str(text)).replace('[BR]', '')
+    return ''.join(
+        ch for ch in normalized
+        if not ch.isspace() and unicodedata.category(ch) != 'Cf'
+    )
+
+
+def filter_unchanged_text_matches(
+    raw_regions: Sequence[TextBlock],
+    translated_regions: Sequence[TextBlock],
+    matches: Sequence[Tuple[int, int, float]],
+) -> Tuple[List[Tuple[int, int, float]], List[Tuple[int, int, float]]]:
+    """Split matched pairs into changed pairs and OCR-text-identical pairs.
+
+    The ink-shape filter in :func:`filter_unchanged_regions` cannot reliably
+    recognize regions whose glyphs are identical but whose scan/scale differs.
+    This second pass compares the OCR texts of each geometrically matched pair:
+    if both sides read exactly the same (after normalization), the pair must
+    not be masked, inpainted or re-rendered.  Empty OCR text is never treated as
+    identical so failed OCR cannot suppress a real translation.
+    """
+    kept: List[Tuple[int, int, float]] = []
+    skipped: List[Tuple[int, int, float]] = []
+    raw_count = len(raw_regions)
+    trans_count = len(translated_regions)
+    for raw_idx, trans_idx, overlap in matches:
+        raw_text = (
+            normalize_unchanged_text(getattr(raw_regions[raw_idx], 'text', ''))
+            if 0 <= raw_idx < raw_count else ''
+        )
+        trans_text = (
+            normalize_unchanged_text(getattr(translated_regions[trans_idx], 'text', ''))
+            if 0 <= trans_idx < trans_count else ''
+        )
+        if raw_text and raw_text == trans_text:
+            skipped.append((raw_idx, trans_idx, overlap))
+        else:
+            kept.append((raw_idx, trans_idx, overlap))
+    return kept, skipped
+
+
 def filter_unchanged_regions(
     reference_img: np.ndarray,
     candidate_img: np.ndarray,
@@ -525,5 +578,7 @@ __all__ = [
     'estimate_replacement_alignment',
     'transform_regions_by_homography',
     'warp_image_by_homography',
+    'normalize_unchanged_text',
+    'filter_unchanged_text_matches',
     'filter_unchanged_regions',
 ]

@@ -1,6 +1,7 @@
 from PyQt6.QtCore import QTimer
 
 from manga_translator.workflow_stages import (
+    WorkflowMode,
     apply_workflow_mode_to_cli,
     get_workflow_spec,
     resolve_workflow_mode,
@@ -36,6 +37,31 @@ def update_workflow_mode_description(self, index: int | None = None):
     if hasattr(self, "translation_page_title"):
         self.translation_page_title.setText(self._t(spec.label_key))
     self.translation_page_subtitle.setText(self._t(tip_key))
+    update_replace_translation_dir_visibility(self, index)
+
+
+def update_replace_translation_dir_visibility(self, index: int | None = None):
+    """仅在替换翻译流程模式下显示任务面板的译文图片目录选择行。"""
+    widgets = [
+        getattr(self, name, None)
+        for name in (
+            "translated_images_dir_label",
+            "translated_images_dir_input",
+            "translated_images_dir_browse_button",
+            "translated_images_dir_open_button",
+            "replace_match_by_order_checkbox",
+        )
+    ]
+    widgets = [widget for widget in widgets if widget is not None]
+    if not widgets:
+        return
+    if index is None:
+        combo = getattr(self, "workflow_mode_combo", None)
+        index = combo.currentIndex() if combo is not None else 0
+    spec = get_workflow_spec(index)
+    visible = spec.mode is WorkflowMode.REPLACE_TRANSLATION
+    for widget in widgets:
+        widget.setVisible(visible)
 
 
 

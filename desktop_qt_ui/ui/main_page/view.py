@@ -34,7 +34,15 @@ from ui.main_page.pages.prompt_page import create_prompt_page
 from ui.main_page.pages.replacements_page import create_replacements_page
 from ui.main_page.pages.rich_text_rules_page import create_rich_text_rules_page
 from ui.main_page.pages.settings_page import create_settings_page
-from ui.main_page.pages.translation_page import create_translation_page
+from ui.main_page.pages.translation_page import (
+    browse_translated_images_dir,
+    commit_translated_images_dir,
+    create_translation_page,
+    on_replace_match_by_order_changed,
+    open_translated_images_dir,
+    sync_replace_match_by_order_from_config,
+    sync_translated_images_dir_from_config,
+)
 from utils.app_version import get_app_version
 
 
@@ -124,7 +132,16 @@ class MainView(QObject):
     _sync_workflow_mode_from_config = main_view_runtime.sync_workflow_mode_from_config
     _on_workflow_mode_changed = main_view_runtime.on_workflow_mode_changed
     _update_workflow_mode_description = main_view_runtime.update_workflow_mode_description
+    _update_replace_translation_dir_visibility = (
+        main_view_runtime.update_replace_translation_dir_visibility
+    )
     update_start_button_text = main_view_runtime.update_start_button_text
+    _sync_translated_images_dir_from_config = sync_translated_images_dir_from_config
+    _commit_translated_images_dir = commit_translated_images_dir
+    _browse_translated_images_dir = browse_translated_images_dir
+    _open_translated_images_dir = open_translated_images_dir
+    _sync_replace_match_by_order_from_config = sync_replace_match_by_order_from_config
+    _on_replace_match_by_order_changed = on_replace_match_by_order_changed
 
     def set_navigation_switcher(self, switcher):
         self._navigation_switcher = switcher
@@ -348,6 +365,10 @@ class MainView(QObject):
     @pyqtSlot(dict)
     def set_parameters(self, config: dict):
         main_view_dynamic.set_parameters(self, config)
+        if hasattr(self, "translated_images_dir_input"):
+            self._sync_translated_images_dir_from_config()
+        if hasattr(self, "replace_match_by_order_checkbox"):
+            self._sync_replace_match_by_order_from_config()
         if hasattr(self, "workflow_mode_combo"):
             self._sync_workflow_mode_from_config()
         if hasattr(self, "start_button"):
@@ -464,6 +485,26 @@ class MainView(QObject):
             self.browse_button.setText(self._t("Browse..."))
         if hasattr(self, "open_button"):
             self.open_button.setText(self._t("Open"))
+        if hasattr(self, "translated_images_dir_label"):
+            self.translated_images_dir_label.setText(
+                self._t("label_replace_translated_images_dir") + ":"
+            )
+        translated_dir_tip = self._t("desc_render_replace_translated_images_dir")
+        if hasattr(self, "translated_images_dir_label"):
+            self.translated_images_dir_label.setToolTip(translated_dir_tip)
+        if hasattr(self, "translated_images_dir_input"):
+            self.translated_images_dir_input.setToolTip(translated_dir_tip)
+        if hasattr(self, "translated_images_dir_browse_button"):
+            self.translated_images_dir_browse_button.setText(self._t("Browse..."))
+        if hasattr(self, "translated_images_dir_open_button"):
+            self.translated_images_dir_open_button.setText(self._t("Open"))
+        if hasattr(self, "replace_match_by_order_checkbox"):
+            self.replace_match_by_order_checkbox.setText(
+                self._t("label_replace_translation_match_by_order")
+            )
+            self.replace_match_by_order_checkbox.setToolTip(
+                self._t("desc_render_replace_translation_match_by_order")
+            )
 
         if hasattr(self, "workflow_mode_hint_label"):
             self.workflow_mode_hint_label.setText(
